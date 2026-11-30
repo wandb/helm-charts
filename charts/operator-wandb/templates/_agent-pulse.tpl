@@ -19,7 +19,7 @@
 - name: WANDB_CLIENT_BASE_URL
   value: {{ tpl $apiURL . | quote }}
 - name: WEAVE_CLIENT_BASE_URL
-  value: {{ tpl (default (printf "http://%s-weave-trace:8080/traces" .Release.Name) .Values.routing.traceBaseUrl) . | quote }}
+  value: {{ tpl (default (printf "http://%s-weave-trace:8722/traces" .Release.Name) .Values.routing.traceBaseUrl) . | quote }}
   {{- range $key := list "DATABASE_URL" "CLICKHOUSE_URL" "CLICKHOUSE_USERNAME" "CLICKHOUSE_PASSWORD" }}
 - name: {{ $key }}
   valueFrom:
