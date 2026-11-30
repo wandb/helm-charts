@@ -3,9 +3,12 @@ templates:
   - charts/agent-pulse/templates/deployment.yaml
   - charts/agent-pulse/templates/service.yaml
   - charts/agent-pulse/templates/hpa.yaml
+  - templates/agent-pulse-validation.yaml
 release:
   name: customer-a
   namespace: customer-a
+set:
+  weave-trace.install: true
 tests:
   - it: requires an explicit image version when enabled
     template: charts/agent-pulse/templates/deployment.yaml
@@ -146,6 +149,7 @@ tests:
       agent-lens.install: true
       agent-pulse.image.tag: test-release
       agent-pulse.connectionSecret: lens-connections
+      weave-trace.install: false
       agent-pulse.routing.traceBaseUrl: https://trace.customer.example/custom-traces
     asserts:
       - contains:
@@ -153,3 +157,79 @@ tests:
           content:
             name: WEAVE_CLIENT_BASE_URL
             value: https://trace.customer.example/custom-traces
+  - it: rejects a missing Trace backend
+    template: templates/agent-pulse-validation.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-connections
+      weave-trace.install: false
+    asserts:
+      - failedTemplate:
+          errorMessage: Agent Pulse requires an enabled weave-trace Service or agent-pulse.routing.traceBaseUrl
+  - it: rejects a disabled bundled Trace Service
+    template: templates/agent-pulse-validation.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-connections
+      weave-trace.service.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: Agent Pulse requires an enabled weave-trace Service or agent-pulse.routing.traceBaseUrl
+  - it: supports an immutable digest without a tag
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      agent-pulse.connectionSecret: lens-connections
+      global.repositoryPrefix: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: wandb/agent-pulse@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: preserves a custom Gorilla API endpoint
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-connections
+      agent-pulse.routing.apiBaseUrl: https://api.customer.example/custom-api
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WANDB_CLIENT_BASE_URL
+            value: https://api.customer.example/custom-api
+  - it: keeps the Pulse Service internal on GCP
+    template: charts/agent-pulse/templates/service.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-connections
+      global.cloudProvider: gcp
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Service
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - notExists:
+          path: metadata.annotations["cloud.google.com/neg"]
+      - notExists:
+          path: metadata.annotations["cloud.google.com/backend-config"]
+  - it: injects a service-owned Secret through envFrom
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-connections
+      agent-pulse.envFrom.inference-settings: secretRef
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            secretRef:
+              name: inference-settings

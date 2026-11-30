@@ -763,10 +763,17 @@ supported for individual Lens services, so it cannot bypass the master switch.
 ```yaml
 agent-lens:
   install: true
+weave-trace:
+  install: true
 # Optional exclusion:
 # agent-pulse:
 #   install: false
 ```
+
+The master default is also carried by a resource-free library dependency. This
+keeps Lens off when `--reuse-values` supplies values from a pre-Lens release
+without the new parent defaults. To enable Lens during such an upgrade, use
+`--reset-then-reuse-values` (or `--reset-values`) with the required Pulse settings.
 
 The optional workload adds the Pulse
 API/UI process and a ClusterIP Service. It does not expose an ingress, install
@@ -782,7 +789,18 @@ owner. For MySQL TLS, the URL must enable verification (`tls=true`); CA mounts d
 not turn TLS on. The current application still has hardcoded `weave_trace_db`
 queries; custom database names need application-team support before activation.
 
-The workload derives Gorilla and Trace URLs using the installation's standard
+Pulse requires either the bundled Trace workload and its Service to be enabled,
+or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
+service. Supplying ClickHouse credentials alone does not provide a Trace API.
+For an external Trace service, leave `weave-trace.install` disabled and set:
+
+```yaml
+agent-pulse:
+  routing:
+    traceBaseUrl: https://trace.customer.example/traces
+```
+
+The workload derives Gorilla and bundled Trace URLs using the installation's standard
 Service names. Override `routing.apiBaseUrl` or `routing.traceBaseUrl` when the
 installation changes them. The chart preserves global customer-CA mounts and
 runs the approved image's CA entrypoint with writable `/tmp` as UID 65534.
@@ -792,7 +810,7 @@ check database, Gorilla and Trace connectivity.
 Michael owns inference configuration. This change supplies no inference defaults,
 keys or BYO implementation. Complete his supported wiring before enabling a
 production Pulse image, which currently requires inference settings at startup.
-Existing generic `env`, `extraEnvFrom` and `envFrom` channels remain available to
+The `agent-pulse.env` and `agent-pulse.envFrom` channels remain available to
 that integration. Retain the application team's existing schema prerequisites.
 The service image is released separately from Gorilla; select its actual published
 repository and version, accounting for `global.repositoryPrefix` where used.
