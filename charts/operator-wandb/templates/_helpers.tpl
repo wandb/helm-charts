@@ -106,3 +106,17 @@ otlp+{{ .Values.global.otel.traces.proto }}://{{ .Release.Name }}-otel-daemonset
 {{- join ", " $items -}}
 }'
 {{- end -}}
+
+{{/*
+Anonymous issuer discovery is only needed when an issuer is the in-cluster API server.
+*/}}
+{{- define "wandb.internalJWTNeedsAnonymousDiscovery" -}}
+  {{- $needed := false -}}
+  {{- range $value := .Values.app.internalJWTMap -}}
+    {{- $issuer := tpl ($value.issuer | default "" | toString) $ -}}
+    {{- if hasPrefix "kubernetes.default" (urlParse $issuer).hostname -}}
+      {{- $needed = true -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $needed -}}true{{- end -}}
+{{- end -}}

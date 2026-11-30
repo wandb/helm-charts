@@ -1,0 +1,56 @@
+suite: OIDC reviewer ClusterRoleBinding
+templates:
+  - oidc.yaml
+release:
+  name: wandb
+  namespace: wandb
+tests:
+  - it: binds anonymous issuer discovery for the default in-cluster issuer
+    asserts:
+      - containsDocument:
+          kind: ClusterRoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: wandb-oidc-reviewer
+          any: true
+      - equal:
+          path: subjects[0].name
+          value: system:unauthenticated
+        documentSelector:
+          path: kind
+          value: ClusterRoleBinding
+
+  - it: omits the binding when every issuer is outside the cluster
+    set:
+      app.internalJWTMap:
+        - subject: system:serviceaccount:wandb:wandb-weave-trace
+          issuer: https://oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE
+    asserts:
+      - containsDocument:
+          kind: ClusterRoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: wandb-oidc-reviewer
+        not: true
+
+  - it: binds when any issuer is in-cluster
+    set:
+      app.internalJWTMap:
+        - subject: system:serviceaccount:wandb:a
+          issuer: https://oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE
+        - subject: system:serviceaccount:wandb:b
+          issuer: https://kubernetes.default.svc
+    asserts:
+      - containsDocument:
+          kind: ClusterRoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: wandb-oidc-reviewer
+          any: true
+
+  - it: omits the binding when the map is empty
+    set:
+      app.internalJWTMap: []
+    asserts:
+      - containsDocument:
+          kind: ClusterRoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: wandb-oidc-reviewer
+        not: true
