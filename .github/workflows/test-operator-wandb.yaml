@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - charts/operator-wandb/**
+      - charts/agent-lens/**
       - charts/wandb-base/**
       - test-configs/operator-wandb/**
       - scripts/normalize_snapshot_chart_versions.py
@@ -11,6 +12,31 @@ on:
       - .github/workflows/test-operator-wandb.yaml
 
 jobs:
+  agent-lens-upgrade:
+    name: Agent Lens upgrade regression
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Install Helm
+        uses: azure/setup-helm@fe7b79cd5ee1e45176fcad797de68ecaf3ca4814 # v4.2.0
+        with:
+          version: v3.20.1
+      - name: Build dependencies
+        run: |
+          helm repo add stakater https://stakater.github.io/stakater-charts
+          helm repo add prometheus https://prometheus-community.github.io/helm-charts
+          helm plugin install https://github.com/origranot/helm-cascade --version v1.1.1
+          helm cascade build ./charts/operator-wandb/
+      - name: Create isolated discovery cluster
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with:
+          version: v0.32.0
+          cluster_name: agent-lens-upgrade
+          node_image: kindest/node:v1.35.5
+      - name: Upgrade published 0.45.4 with reused values
+        run: python3 test-configs/operator-wandb/test-agent-lens-upgrade.py --kube-context kind-agent-lens-upgrade
+
   snapshots:
     name: Snapshot testing
     runs-on: ubuntu-latest
@@ -32,6 +58,7 @@ jobs:
           helm cascade build ./charts/operator-wandb/
           python3 ./test-configs/operator-wandb/test-ip-allowlist-warning.py
           ./test-configs/operator-wandb/test-mysql-aws-iam.sh
+          python3 ./test-configs/operator-wandb/test-agent-lens-install.py
           helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.1.1
           helm unittest ./charts/operator-wandb/
           helm plugin install https://github.com/jlandowner/helm-chartsnap
