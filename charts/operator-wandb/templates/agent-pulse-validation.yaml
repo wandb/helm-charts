@@ -1,0 +1,18 @@
+{{- if hasKey .Subcharts "agent-pulse" -}}
+  {{- $pulse := index .Values "agent-pulse" | default dict -}}
+  {{- if empty ($pulse.containers | default dict) -}}
+    {{- fail "Agent Pulse requires current chart defaults; enable it with --reset-then-reuse-values or --reset-values instead of --reuse-values" -}}
+  {{- end -}}
+  {{- $image := $pulse.image | default dict -}}
+  {{- if and (empty $image.tag) (empty $image.digest) -}}
+    {{- fail "agent-pulse requires an explicit image.tag or image.digest" -}}
+  {{- end -}}
+  {{- $_ := required "agent-pulse.connectionSecret is required" $pulse.connectionSecret -}}
+  {{- $routing := $pulse.routing | default dict -}}
+  {{- $trace := index .Values "weave-trace" | default dict -}}
+  {{- $traceService := $trace.service | default dict -}}
+  {{- $bundledTrace := and ($trace.install | default false) ($traceService.enabled | default false) -}}
+  {{- if and (empty $routing.traceBaseUrl) (not $bundledTrace) -}}
+    {{- fail "Agent Pulse requires an enabled weave-trace Service or agent-pulse.routing.traceBaseUrl" -}}
+  {{- end -}}
+{{- end -}}
