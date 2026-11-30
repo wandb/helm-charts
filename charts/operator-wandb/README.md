@@ -773,7 +773,8 @@ weave-trace:
 The master default is also carried by a resource-free library dependency. This
 keeps Lens off when `--reuse-values` supplies values from a pre-Lens release
 without the new parent defaults. To enable Lens during such an upgrade, use
-`--reset-then-reuse-values` (or `--reset-values`) with the required Pulse settings.
+`--reset-then-reuse-values` with the required Pulse settings. This loads new
+chart defaults while retaining the release's saved user overrides.
 
 The optional workload adds the Pulse
 API/UI process and a ClusterIP Service. It does not expose an ingress, install

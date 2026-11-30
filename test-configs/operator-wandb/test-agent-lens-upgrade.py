@@ -53,6 +53,8 @@ def main() -> None:
             if not success:
                 assert result.returncode != 0, "Invalid upgrade unexpectedly rendered"
                 assert "current chart defaults" in result.stderr, result.stderr
+                assert "--reset-then-reuse-values" in result.stderr, result.stderr
+                assert "--reset-values" not in result.stderr, result.stderr
                 return {}
             assert result.returncode == 0, result.stderr
             return json.loads(result.stdout)
