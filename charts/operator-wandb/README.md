@@ -768,7 +768,7 @@ Console ownership, lookups, or change Azure identity or ServiceAccount selection
 ## Agent Pulse on Dedicated
 
 `agent-lens.install` defaults to `false`. Set it to `true` to enable the Lens
-workloads available in this chart release (currently Pulse). Per-service install
+workloads available in this chart release (Pulse and the Go tag scoring worker). Per-service install
 settings are optional opt-outs: `agent-pulse.install: false` excludes Pulse.
 Omit the per-service setting to follow the master switch; `install: true` is not
 supported for individual Lens services, so it cannot bypass the master switch.
@@ -784,8 +784,8 @@ weave-trace:
 ```
 
 The optional workload adds the Pulse
-API/UI process and a ClusterIP Service. It does not expose an ingress, install
-workers, create databases/users, or change the existing migration mechanism.
+API/UI process and a ClusterIP Service; the tag worker is described below.
+Neither workload exposes an ingress, creates databases/users, or changes the existing migration mechanism.
 
 Before enabling it, supply an approved Agent Lens image tag/digest containing
 the [upstream base-path fix](https://github.com/wandb/agent-lens/pull/1495)
@@ -795,8 +795,10 @@ served under `/traces`, including the bundled Trace service. The existing Kubern
 Use a separate Lens database and user on the installation's MySQL server;
 use the same Trace ClickHouse cluster, with its HTTP(S) endpoint. Provision the
 database/user and deliver credentials before enabling Pulse. For MySQL TLS, the
-URL must enable verification (`tls=true`); CA mounts do not turn TLS on. The current application still has hardcoded `weave_trace_db`
-queries; custom database names are not currently supported.
+URL must enable verification (`tls=true`); CA mounts do not turn TLS on.
+The selected image must support `WF_CLICKHOUSE_DATABASE`; the chart passes the same legacy/OLAP database setting selected for Weave Trace, including
+Secret/ConfigMap references. Older images hardcode `weave_trace_db` and cannot
+use a different database name.
 
 Pulse requires either the bundled Trace workload and its Service to be enabled,
 or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
@@ -837,3 +839,68 @@ validation rather than treating the initial baseline as a capacity guarantee.
 `APP_ENV=production` is temporarily retained for image-only rollbacks to binaries
 predating wandb/agent-lens#1449. New binaries ignore it. Remove this compatibility
 setting after those images are no longer rollback targets.
+
+
+## Agent Pulse tag scoring worker on Dedicated
+
+`agent-pulse-tag-scoring-worker` follows the same `agent-lens.install` master
+switch as Pulse. Omit its `install` key to inherit the master switch, or set
+`agent-pulse-tag-scoring-worker.install: false` to exclude it. An existing Lens
+enrollment will include this new workload when it adopts this chart version;
+set the opt-out before upgrading if its prerequisites are not ready.
+
+The worker uses the same `wandb/agent-pulse` image as the API, with
+`/usr/local/bin/wandb-entrypoint /app/bin/tag-scoring-worker`. Set its own approved
+`image.tag` or `image.digest` explicitly, and `connectionSecret` to the same
+installation-owned Lens connection Secret described above. The two image pins
+must select compatible application releases. Mounted customer CAs, a writable
+`/tmp`, non-root execution, and the existing Secret reloader pattern are retained.
+There is no HTTP listener, Service, ingress or HTTP probe. Schema preparation is
+unchanged and remains an application-team prerequisite.
+
+The worker reads Lens MySQL tag definitions, reads turn context from Trace
+ClickHouse and writes matching tag assignments to `conversation_tag_assignments`.
+Use the existing Trace ClickHouse cluster and Lens logical MySQL database.
+The chart supplies `WF_CLICKHOUSE_DATABASE` from the same source-resolution
+helper as Trace and Pulse. Select an image containing the configurable-database
+fix before using a database name other than `weave_trace_db`.
+
+An installed `weave-trace` producer and Kafka/Bufstream connectivity are required.
+The worker reads `KAFKA_BROKER_HOST` and `KAFKA_BROKER_PORT` from the existing
+`<release>-kafka-configmap`, so it uses the same broker as Trace. Configure
+`global.kafka.brokerHost` for an existing broker, or install the bundled Kafka or
+Bufstream chart. The fixed producer topic is `weave.score_agent_spans`.
+Provision/verify that topic before enabling. The worker-specific consumer group
+is `agent-pulse-tag-scoring-worker` and offset reset defaults to `latest`;
+`kafka.consumerGroupID` and `kafka.autoOffsetReset` are configurable. First
+consumption with no saved offsets starts at the end; it is not a backfill.
+The current Go client has no SASL/TLS settings; deployments requiring them need
+application support rather than merely injecting the other workers' Kafka keys.
+
+Trace's `WEAVE_ENABLE_AGENT_SCORING` is true when this Go worker is installed or
+the existing Python agent-scoring worker is installed. Opting out of Go Tags does
+not disable the Python worker's events. No separate Python worker is required for
+Go tagging. This switches production on at rollout; it does not coordinate
+consumer readiness, so verify topic availability and initial offset behavior in QA.
+
+Inference configuration is intentionally not supplied by this packaging change.
+Use the existing `env` / `envFrom` extension points and coordinate with Michael's
+[BYO inference chart contract](https://github.com/wandb/core/pull/64347) and
+[WB-43228](https://coreweave.atlassian.net/browse/WB-43228) before enablement.
+His follow-up owns inference-source/endpoint configuration. Project-based key
+retrieval also requires agreed Gorilla service authentication and allowlist wiring;
+this chart currently creates a service account with token automount disabled,
+matching Pulse. This is not an operational BYO integration yet. Do not enable a
+Dedicated pilot until the supported image, inference configuration and Gorilla
+access are available together. The current application requires W&B credentials
+and falls back to the QA inference host when its endpoint variable is unset;
+never supply credentials without an explicit, verified endpoint.
+
+Start with one pod and `maxConcurrentInferenceRequests: 16`; replicas multiply
+that per-process inference budget. The initial resource requests (100m CPU,
+256Mi memory) and limits (1 CPU, 1Gi memory) are QA starting values, not measured
+MI capacity. The 30-second termination grace follows the SaaS deployment;
+validate draining/replay with representative inference latency. Scaling remains
+configurable through the shared `wandb-base` replica/HPA settings, off by default.
+The worker has no qualified t-shirt sizing profile. This PR does not add sampling,
+change judging/retry behavior, alter migrations, or enable QA/customers.
