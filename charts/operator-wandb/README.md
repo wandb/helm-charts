@@ -751,3 +751,76 @@ When `global.bucket.secret.secretName` is supplied, the chart keeps its existing
 external-Secret references and runtime URL expansion. It does not copy external
 credentials or create a replacement credential Secret. This change does not add
 Console ownership, lookups, or change Azure identity or ServiceAccount selection.
+
+## Agent Pulse on Dedicated
+
+`agent-lens.install` defaults to `false`. Set it to `true` to enable the Lens
+workloads available in this chart release (currently Pulse). Per-service install
+settings are optional opt-outs: `agent-pulse.install: false` excludes Pulse.
+Omit the per-service setting to follow the master switch; `install: true` is not
+supported for individual Lens services, so it cannot bypass the master switch.
+
+```yaml
+agent-lens:
+  install: true
+weave-trace:
+  install: true
+# Optional exclusion:
+# agent-pulse:
+#   install: false
+```
+
+The optional workload adds the Pulse
+API/UI process and a ClusterIP Service. It does not expose an ingress, install
+workers, create databases/users, or change the existing migration mechanism.
+
+Before enabling it, supply an approved Agent Lens image tag/digest containing
+the [upstream base-path fix](https://github.com/wandb/agent-lens/pull/1495)
+and `agent-pulse.connectionSecret`. The fix is required for Trace endpoints
+served under `/traces`, including the bundled Trace service. The existing Kubernetes Secret must contain
+`DATABASE_URL`, `CLICKHOUSE_URL`, `CLICKHOUSE_USERNAME` and `CLICKHOUSE_PASSWORD`.
+Use a separate Lens database and user on the installation's MySQL server;
+use the same Trace ClickHouse cluster, with its HTTP(S) endpoint. Provision the
+database/user and deliver credentials before enabling Pulse. For MySQL TLS, the
+URL must enable verification (`tls=true`); CA mounts do not turn TLS on. The current application still has hardcoded `weave_trace_db`
+queries; custom database names are not currently supported.
+
+Pulse requires either the bundled Trace workload and its Service to be enabled,
+or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
+service. Supplying ClickHouse credentials alone does not provide a Trace API.
+For an external Trace service, leave `weave-trace.install` disabled and set:
+
+```yaml
+agent-pulse:
+  routing:
+    traceBaseUrl: https://trace.customer.example/traces
+```
+
+The workload derives Gorilla and bundled Trace URLs using the installation's standard
+Service names. Override `routing.apiBaseUrl` or `routing.traceBaseUrl` when the
+installation changes them. The chart preserves global customer-CA mounts and
+runs the approved image's CA entrypoint with writable `/tmp` as UID 65534.
+`/health` is the existing process probe; deployment validation must separately
+check database, Gorilla and Trace connectivity.
+
+Pulse requires inference settings at startup, and this chart supplies none.
+Provide them through `agent-pulse.env` or `agent-pulse.envFrom` before enabling
+Pulse. This chart runs no Pulse database migrations; prepare its schema before
+enablement.
+The service image is released separately from Gorilla; select its actual published
+repository and version, accounting for `global.repositoryPrefix` where used.
+
+Pulse defaults to one replica with explicit resource requests/limits; it is not
+restricted to one pod. Override `agent-pulse.replicaCount` and
+`agent-pulse.resources` as needed. Pulse-specific t-shirt presets have not been
+qualified, so `global.size` does not automatically scale this service.
+
+The shared `wandb-base` HPA is available through
+`agent-pulse.autoscaling.horizontal`; it is disabled by default. Enabling it and
+setting `minReplicas`, `maxReplicas`, and utilization targets renders an HPA for
+the Pulse Deployment. Choose production scaling settings from service/load
+validation rather than treating the initial baseline as a capacity guarantee.
+
+`APP_ENV=production` is temporarily retained for image-only rollbacks to binaries
+predating wandb/agent-lens#1449. New binaries ignore it. Remove this compatibility
+setting after those images are no longer rollback targets.
