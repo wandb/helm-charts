@@ -463,6 +463,19 @@ precedence over the copies seeded into those ConfigMaps. Explicit env entries
 (container, service and `global.extraEnv`/`global.env` values) still win over
 `envFrom`, so user-specified overrides are unaffected.
 
+## Console-owned custom CA certificates
+
+Helm renders `global.customCACerts` into `<release>-ca-certs` with keys such as
+`customCA0.crt`. After Console marks the ConfigMap with
+`wandb.ai/console-managed: "true"`, Helm preserves its live data through
+`lookup`; unmarked ConfigMaps continue following inline values. Roll out the
+chart before Console so the ConfigMap exists for Console to patch. Argo CD
+offline templating does not resolve live `lookup`.
+On Dedicated Cloud, patch access to `<release>-ca-certs` and its consumer
+Deployments comes from the `wandb/console` chart in `wandb/deployments`
+(`ca-certs-rbac.yaml`), not `console.role`; off Dedicated, Console saves to
+user spec and needs no ConfigMap write.
+
 ## Customer-owned OIDC configuration
 
 By default, Helm creates `<release>-oidc-configmap` from the existing inline
