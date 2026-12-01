@@ -1,0 +1,237 @@
+suite: Agent Pulse tag scoring worker
+templates:
+  - charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+  - charts/agent-pulse-tag-scoring-worker/templates/service.yaml
+  - templates/agent-pulse-tag-scoring-worker-validation.yaml
+  - templates/weave-trace.yaml
+release:
+  name: customer-a
+  namespace: customer-a
+set:
+  agent-lens.install: true
+  agent-pulse.install: false
+  agent-pulse-tag-scoring-worker.image.tag: test-release
+  agent-pulse-tag-scoring-worker.connectionSecret: lens-connections
+  global.kafka.brokerHost: kafka.example
+  weave-trace.install: true
+tests:
+  - it: runs the worker through the CA entrypoint with no HTTP probe
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.extraEnv.GORILLA_ADMIN_API_KEY: must-not-be-inherited
+      global.caCertsConfigMap: customer-roots
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [/usr/local/bin/wandb-entrypoint]
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [/app/bin/tag-scoring-worker]
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 65534
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe
+      - notExists:
+          path: spec.template.spec.initContainers
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temp-dir
+            emptyDir: {}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: wandb-ca-certs-user
+            configMap:
+              name: customer-roots
+              optional: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GORILLA_ADMIN_API_KEY
+            value: must-not-be-inherited
+      - matchSnapshot: {}
+  - it: shares the producer broker ConfigMap and existing Lens connections
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            valueFrom:
+              configMapKeyRef:
+                name: customer-a-kafka-configmap
+                key: KAFKA_BROKER_HOST
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DATABASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: lens-connections
+                key: DATABASE_URL
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_TOPIC
+            value: weave.score_agent_spans
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_MAX_CONCURRENT_REQUESTS
+            value: "16"
+  - it: accepts inference Secrets without a new inference-specific values contract
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL:
+        valueFrom:
+          secretKeyRef:
+            name: lens-inference
+            key: SERVERLESS_INFERENCE_BASE_URL
+      agent-pulse-tag-scoring-worker.envFrom.lens-inference: secretRef
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: lens-inference
+                key: SERVERLESS_INFERENCE_BASE_URL
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            secretRef:
+              name: lens-inference
+  - it: does not render an HTTP Service
+    template: charts/agent-pulse-tag-scoring-worker/templates/service.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: enables turn events without installing the Python scoring worker
+    template: templates/weave-trace.yaml
+    set:
+      weave-trace-agent-scoring-worker.install: false
+    asserts:
+      - equal:
+          path: data.WEAVE_ENABLE_AGENT_SCORING
+          value: "true"
+  - it: disables turn events when Go Tags is opted out and Python scoring is off
+    template: templates/weave-trace.yaml
+    set:
+      agent-pulse-tag-scoring-worker.install: false
+      weave-trace-agent-scoring-worker.install: false
+    asserts:
+      - equal:
+          path: data.WEAVE_ENABLE_AGENT_SCORING
+          value: "false"
+  - it: preserves Python scoring event production when Go Tags is opted out
+    template: templates/weave-trace.yaml
+    set:
+      agent-pulse-tag-scoring-worker.install: false
+      weave-trace-agent-scoring-worker.install: true
+    asserts:
+      - equal:
+          path: data.WEAVE_ENABLE_AGENT_SCORING
+          value: "true"
+  - it: requires the Trace producer
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
+    set:
+      weave-trace.install: false
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker requires weave-trace.install=true to produce completed-turn events
+  - it: requires explicit broker provisioning or connectivity
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: false
+      bufstream.install: false
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker requires Kafka/Bufstream installation or global.kafka.brokerHost
+  - it: accepts bundled Bufstream
+    template: templates/weave-trace.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: false
+      bufstream.install: true
+    asserts:
+      - equal:
+          path: data.KAFKA_BROKER_HOST
+          value: bufstream.customer-a.svc.cluster.local
+  - it: requires an explicit worker image version
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.image.tag: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker requires an explicit image.tag or image.digest
+  - it: requires the Lens connection Secret
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.connectionSecret: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker.connectionSecret is required
+  - it: accepts an immutable image digest
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.repositoryPrefix: ""
+      agent-pulse-tag-scoring-worker.image.tag: ""
+      agent-pulse-tag-scoring-worker.image.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: wandb/agent-pulse@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: permits deliberate replica and inference concurrency overrides
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.replicaCount: 2
+      agent-pulse-tag-scoring-worker.maxConcurrentInferenceRequests: 4
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_MAX_CONCURRENT_REQUESTS
+            value: "4"
+
+  - it: rejects unsupported offset reset modes
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
+    set:
+      agent-pulse-tag-scoring-worker.kafka.autoOffsetReset: unexpected
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker.kafka.autoOffsetReset must be earliest or latest
+  - it: rejects a zero inference budget
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
+    set:
+      agent-pulse-tag-scoring-worker.maxConcurrentInferenceRequests: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker.maxConcurrentInferenceRequests must be at least 1
+  - it: rejects an empty consumer group
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.kafka.consumerGroupID: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker.kafka.consumerGroupID is required
