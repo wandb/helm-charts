@@ -471,6 +471,10 @@ Helm renders `global.customCACerts` into `<release>-ca-certs` with keys such as
 `lookup`; unmarked ConfigMaps continue following inline values. Roll out the
 chart before Console so the ConfigMap exists for Console to patch. Argo CD
 offline templating does not resolve live `lookup`.
+On Dedicated Cloud, patch access to `<release>-ca-certs` and its consumer
+Deployments comes from the `wandb/console` chart in `wandb/deployments`
+(`ca-certs-rbac.yaml`), not `console.role`; off Dedicated, Console saves to
+user spec and needs no ConfigMap write.
 
 ## Customer-owned OIDC configuration
 
