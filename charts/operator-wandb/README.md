@@ -774,15 +774,16 @@ The optional workload adds the Pulse
 API/UI process and a ClusterIP Service. It does not expose an ingress, install
 workers, create databases/users, or change the existing migration mechanism.
 
-Before enabling it, supply an approved Agent Lens image tag/digest and
-`agent-pulse.connectionSecret`. The existing Kubernetes Secret must contain
+Before enabling it, supply an approved Agent Lens image tag/digest containing
+the [upstream base-path fix](https://github.com/wandb/agent-lens/pull/1495)
+and `agent-pulse.connectionSecret`. The fix is required for Trace endpoints
+served under `/traces`, including the bundled Trace service. The existing Kubernetes Secret must contain
 `DATABASE_URL`, `CLICKHOUSE_URL`, `CLICKHOUSE_USERNAME` and `CLICKHOUSE_PASSWORD`.
-Use a Lens logical database/user on the qualified existing MI MySQL instance;
-use the same Trace ClickHouse cluster, with its HTTP(S) endpoint. Database/user
-provisioning and credential delivery stay with the installation's infrastructure
-owner. For MySQL TLS, the URL must enable verification (`tls=true`); CA mounts do
-not turn TLS on. The current application still has hardcoded `weave_trace_db`
-queries; custom database names need application-team support before activation.
+Use a separate Lens database and user on the installation's MySQL server;
+use the same Trace ClickHouse cluster, with its HTTP(S) endpoint. Provision the
+database/user and deliver credentials before enabling Pulse. For MySQL TLS, the
+URL must enable verification (`tls=true`); CA mounts do not turn TLS on. The current application still has hardcoded `weave_trace_db`
+queries; custom database names are not currently supported.
 
 Pulse requires either the bundled Trace workload and its Service to be enabled,
 or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
@@ -802,11 +803,10 @@ runs the approved image's CA entrypoint with writable `/tmp` as UID 65534.
 `/health` is the existing process probe; deployment validation must separately
 check database, Gorilla and Trace connectivity.
 
-Michael owns inference configuration. This change supplies no inference defaults,
-keys or BYO implementation. Complete his supported wiring before enabling a
-production Pulse image, which currently requires inference settings at startup.
-The `agent-pulse.env` and `agent-pulse.envFrom` channels remain available to
-that integration. Retain the application team's existing schema prerequisites.
+Pulse requires inference settings at startup, and this chart supplies none.
+Provide them through `agent-pulse.env` or `agent-pulse.envFrom` before enabling
+Pulse. This chart runs no Pulse database migrations; prepare its schema before
+enablement.
 The service image is released separately from Gorilla; select its actual published
 repository and version, accounting for `global.repositoryPrefix` where used.
 
