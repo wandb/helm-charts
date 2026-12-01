@@ -795,8 +795,10 @@ served under `/traces`, including the bundled Trace service. The existing Kubern
 Use a separate Lens database and user on the installation's MySQL server;
 use the same Trace ClickHouse cluster, with its HTTP(S) endpoint. Provision the
 database/user and deliver credentials before enabling Pulse. For MySQL TLS, the
-URL must enable verification (`tls=true`); CA mounts do not turn TLS on. The current application still has hardcoded `weave_trace_db`
-queries; custom database names are not currently supported.
+URL must enable verification (`tls=true`); CA mounts do not turn TLS on.
+The selected image must support `WF_CLICKHOUSE_DATABASE`; the chart passes the same legacy/OLAP database setting selected for Weave Trace, including
+Secret/ConfigMap references. Older images hardcode `weave_trace_db` and cannot
+use a different database name.
 
 Pulse requires either the bundled Trace workload and its Service to be enabled,
 or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
@@ -859,8 +861,9 @@ unchanged and remains an application-team prerequisite.
 The worker reads Lens MySQL tag definitions, reads turn context from Trace
 ClickHouse and writes matching tag assignments to `conversation_tag_assignments`.
 Use the existing Trace ClickHouse cluster and Lens logical MySQL database.
-Hardcoded `weave_trace_db` queries remain an application limitation; a different
-ClickHouse database name needs application support before enablement.
+The chart supplies `WF_CLICKHOUSE_DATABASE` from the same source-resolution
+helper as Trace and Pulse. Select an image containing the configurable-database
+fix before using a database name other than `weave_trace_db`.
 
 An installed `weave-trace` producer and Kafka/Bufstream connectivity are required.
 The worker reads `KAFKA_BROKER_HOST` and `KAFKA_BROKER_PORT` from the existing

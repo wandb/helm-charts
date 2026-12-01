@@ -26,4 +26,5 @@
   value: {{ .Values.kafka.autoOffsetReset | quote }}
 - name: SERVERLESS_INFERENCE_MAX_CONCURRENT_REQUESTS
   value: {{ .Values.maxConcurrentInferenceRequests | quote }}
+{{ include "wandb.agentLensClickhouseDatabaseEnv" . }}
 {{- end -}}
