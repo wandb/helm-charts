@@ -5,6 +5,8 @@ templates:
   - charts/glue/templates/deployment.yaml
   - charts/parquet/templates/cronjob.yaml
   - charts/console/templates/deployment.yaml
+  - charts/executor/templates/deployment.yaml
+  - charts/metric-observer/templates/deployment.yaml
 release:
   name: wandb
 set:
@@ -82,7 +84,7 @@ tests:
             configMapRef:
               name: wandb-security-configmap
 
-  - it: does not import the Security ConfigMap in unrelated services
+  - it: does not import the Security ConfigMap in unrelated console services
     template: charts/console/templates/deployment.yaml
     asserts:
       - notContains:
@@ -91,3 +93,23 @@ tests:
             configMapRef:
               name: wandb-security-configmap
           any: true
+  - it: imports the Security ConfigMap in executor by default
+    template: charts/executor/templates/deployment.yaml
+    set:
+      executor.install: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            configMapRef:
+              name: wandb-security-configmap
+  - it: imports the Security ConfigMap in metric-observer
+    template: charts/metric-observer/templates/deployment.yaml
+    set:
+      metric-observer.install: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            configMapRef:
+              name: wandb-security-configmap
