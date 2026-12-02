@@ -4,6 +4,7 @@ templates:
   - charts/agent-pulse-tag-scoring-worker/templates/service.yaml
   - templates/agent-pulse-tag-scoring-worker-validation.yaml
   - templates/weave-trace.yaml
+  - templates/kafka.yaml
 release:
   name: customer-a
   namespace: customer-a
@@ -286,3 +287,87 @@ tests:
               configMapKeyRef:
                 name: trace-settings
                 key: database
+
+  - it: wires the existing Kafka credential references
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.kafka.passwordSecret.name: kafka-client-credentials
+      global.kafka.passwordSecret.passwordKey: worker-password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_USER
+            valueFrom:
+              configMapKeyRef:
+                name: customer-a-kafka-configmap
+                key: KAFKA_CLIENT_USER
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: kafka-client-credentials
+                key: worker-password
+                optional: true
+  - it: uses credentials for the default bundled SASL listener
+    template: templates/kafka.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: true
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.KAFKA_CLIENT_USER
+          value: wandb
+  - it: omits the bundled username for a plaintext listener
+    template: templates/kafka.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: true
+      kafka.listeners.client.protocol: PLAINTEXT
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.KAFKA_CLIENT_USER
+          value: ""
+  - it: omits the bundled password for a plaintext listener
+    template: templates/kafka.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: true
+      kafka.listeners.client.protocol: PLAINTEXT
+    documentSelector:
+      path: kind
+      value: Secret
+    asserts:
+      - equal:
+          path: data
+          value:
+            KAFKA_CLIENT_PASSWORD: null
+  - it: rejects a bundled TLS listener unsupported by the worker
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: true
+      kafka.listeners.client.protocol: SASL_SSL
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker supports bundled Kafka PLAINTEXT or SASL_PLAINTEXT listeners only
+  - it: uses the generated password Secret by default
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: customer-a-kafka
+                key: KAFKA_CLIENT_PASSWORD
+                optional: true

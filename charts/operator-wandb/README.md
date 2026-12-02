@@ -874,8 +874,21 @@ Provision/verify that topic before enabling. The worker-specific consumer group
 is `agent-pulse-tag-scoring-worker` and offset reset defaults to `latest`;
 `kafka.consumerGroupID` and `kafka.autoOffsetReset` are configurable. First
 consumption with no saved offsets starts at the end; it is not a backfill.
-The current Go client has no SASL/TLS settings; deployments requiring them need
-application support rather than merely injecting the other workers' Kafka keys.
+Select an image containing the Go worker's [optional SASL/PLAIN support](https://github.com/wandb/agent-lens/pull/1505)
+before using an authenticated broker. The worker reads `KAFKA_CLIENT_USER` from the
+shared Kafka ConfigMap and `KAFKA_CLIENT_PASSWORD` from the existing Kafka
+password Secret (`global.kafka.passwordSecret` selects a custom name/key).
+A nonempty username enables SASL and requires a password; without a username,
+a password is unused and the existing unauthenticated Bufstream path is retained.
+The bundled listener's protocol controls whether its username/password are emitted:
+`SASL_PLAINTEXT` uses credentials; `PLAINTEXT` does not. TLS/SCRAM are not enabled
+by this application change. The chart rejects unsupported bundled TLS listeners.
+For an external SASL broker, supply the worker's username through
+`agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER` and an appropriate password
+Secret reference through `env.KAFKA_CLIENT_PASSWORD` or the shared password Secret.
+Do not put password values in Helm values. Configure matching credentials on the
+Trace producer and any other consumers when using SASL. Existing worker env
+overrides remain available for custom listener configuration.
 
 Trace's `WEAVE_ENABLE_AGENT_SCORING` is true when this Go worker is installed or
 the existing Python agent-scoring worker is installed. Opting out of Go Tags does
