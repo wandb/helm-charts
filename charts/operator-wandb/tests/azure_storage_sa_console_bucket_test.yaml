@@ -1,0 +1,104 @@
+suite: Azure storage service account with Console-owned bucket
+templates:
+  - charts/app/templates/deployment.yaml
+release:
+  name: customer
+  namespace: dedicated
+set:
+  global:
+    defaultBucket:
+      provider: az
+      name: defaultacct
+      path: defaultcontainer
+      azureAuthMethod: workloadIdentity
+    azureStorageIdentity:
+      tenantId: tenant-id
+      clientId: client-id
+  app:
+    podLabels:
+      azure.workload.identity/use: "true"
+kubernetesProvider:
+  scheme:
+    v1/Secret:
+      gvr:
+        version: v1
+        resource: secrets
+      namespaced: true
+tests:
+  - it: keeps the component account for a Console-owned access-key bucket
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: customer-bucket
+            namespace: dedicated
+            annotations:
+              wandb.ai/console-managed: "true"
+              wandb.ai/bucket-settings: '{"provider":"az","name":"customeracct","path":"customercontainer","azureAuthMethod":"accessKey"}'
+    asserts:
+      - notEqual:
+          path: spec.template.spec.serviceAccountName
+          value: wandb-bucket-access
+
+  - it: uses the shared account for a Console-owned workload-identity bucket
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: customer-bucket
+            namespace: dedicated
+            annotations:
+              wandb.ai/console-managed: "true"
+              wandb.ai/bucket-settings: '{"provider":"az","name":"customeracct","path":"customercontainer","azureAuthMethod":"workloadIdentity"}'
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: wandb-bucket-access
+
+  - it: keeps the shared default-bucket account when no customer bucket exists
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: wandb-bucket-access
+
+  - it: falls back to the values bucket when the Console snapshot is invalid
+    set:
+      global:
+        bucket:
+          provider: az
+          name: valuesacct
+          path: valuescontainer
+          accessKey: values-access-key
+          secretKey: values-secret-key
+          azureAuthMethod: accessKey
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: customer-bucket
+            namespace: dedicated
+            annotations:
+              wandb.ai/console-managed: "true"
+              wandb.ai/bucket-settings: '{"name":"customeracct","azureAuthMethod":"accessKey"}'
+    asserts:
+      - notEqual:
+          path: spec.template.spec.serviceAccountName
+          value: wandb-bucket-access
+
+  - it: keeps the component account for a values access-key bucket
+    set:
+      global:
+        bucket:
+          provider: az
+          name: valuesacct
+          path: valuescontainer
+          accessKey: values-access-key
+          secretKey: values-secret-key
+          azureAuthMethod: accessKey
+    asserts:
+      - notEqual:
+          path: spec.template.spec.serviceAccountName
+          value: wandb-bucket-access
