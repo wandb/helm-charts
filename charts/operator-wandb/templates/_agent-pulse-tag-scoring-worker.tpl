@@ -11,13 +11,19 @@
       name: {{ $secret | quote }}
       key: {{ $key }}
   {{- end }}
-  {{- range $key := list "KAFKA_BROKER_HOST" "KAFKA_BROKER_PORT" }}
+  {{- range $key := list "KAFKA_BROKER_HOST" "KAFKA_BROKER_PORT" "KAFKA_CLIENT_USER" }}
 - name: {{ $key }}
   valueFrom:
     configMapKeyRef:
       name: {{ printf "%s-kafka-configmap" $.Release.Name | quote }}
       key: {{ $key }}
   {{- end }}
+- name: KAFKA_CLIENT_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "wandb.kafka.passwordSecret" . | quote }}
+      key: {{ include "wandb.kafka.passwordSecret.passwordKey" . | quote }}
+      optional: true
 - name: KAFKA_TOPIC
   value: weave.score_agent_spans
 - name: KAFKA_CONSUMER_GROUP_ID

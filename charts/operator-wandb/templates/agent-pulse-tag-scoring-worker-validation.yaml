@@ -5,6 +5,10 @@
   {{- if not (or .Values.kafka.install .Values.bufstream.install .Values.global.kafka.brokerHost) -}}
     {{- fail "agent-pulse-tag-scoring-worker requires Kafka/Bufstream installation or global.kafka.brokerHost" -}}
   {{- end -}}
+  {{- $bundledKafka := and .Values.kafka.install (empty .Values.global.kafka.brokerHost) -}}
+  {{- if and $bundledKafka (not (has .Values.kafka.listeners.client.protocol (list "PLAINTEXT" "SASL_PLAINTEXT"))) -}}
+    {{- fail "agent-pulse-tag-scoring-worker supports bundled Kafka PLAINTEXT or SASL_PLAINTEXT listeners only" -}}
+  {{- end -}}
   {{- $worker := index .Values "agent-pulse-tag-scoring-worker" -}}
   {{- if not (has $worker.kafka.autoOffsetReset (list "earliest" "latest")) -}}
     {{- fail "agent-pulse-tag-scoring-worker.kafka.autoOffsetReset must be earliest or latest" -}}
