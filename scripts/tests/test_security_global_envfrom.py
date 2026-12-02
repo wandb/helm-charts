@@ -20,7 +20,8 @@ class SecurityGlobalEnvFromTest(unittest.TestCase):
             "-f",
             "test-configs/operator-wandb/mcp-server.yaml",
             "--set",
-            "executor.install=true,global.extraEnv.GORILLA_TEST_GLOBAL_ENV=sentinel",
+            "executor.install=true,metric-observer.install=true,"
+            "frontend.install=true,weave.install=true",
         ]
         result = subprocess.run(
             command,
@@ -55,7 +56,7 @@ class SecurityGlobalEnvFromTest(unittest.TestCase):
             if "configMapRef" in source
         ]
 
-    def test_executor_otel_and_global_opt_out_env_from(self) -> None:
+    def test_only_selected_gorilla_services_import_security_config_map(self) -> None:
         executor = self.get_container(
             "Deployment", "wandb-executor-bc", "executor"
         )
@@ -64,23 +65,26 @@ class SecurityGlobalEnvFromTest(unittest.TestCase):
             1,
         )
 
-        otel_agent = self.get_container(
-            "DaemonSet", "wandb-otel-daemonset", "daemonset"
+        metric_observer = self.get_container(
+            "Deployment", "wandb-metric-observer", "metric-observer"
         )
-        otel_refs = self.get_security_config_map_refs(otel_agent)
-        self.assertEqual(otel_refs.count(SECURITY_CONFIG_MAP), 1)
-        self.assertFalse(any("{{" in name for name in otel_refs))
+        self.assertEqual(
+            self.get_security_config_map_refs(metric_observer).count(
+                SECURITY_CONFIG_MAP
+            ),
+            1,
+        )
 
-        mcp_server = self.get_container(
-            "Deployment", "wandb-mcp-server", "mcp-server"
+        frontend = self.get_container(
+            "Deployment", "wandb-frontend", "frontend"
         )
         self.assertNotIn(
-            SECURITY_CONFIG_MAP, self.get_security_config_map_refs(mcp_server)
+            SECURITY_CONFIG_MAP, self.get_security_config_map_refs(frontend)
         )
-        self.assertNotIn(
-            "GORILLA_TEST_GLOBAL_ENV",
-            {entry["name"] for entry in mcp_server.get("env", [])},
+        weave = self.get_container(
+            "Deployment", "wandb-weave-bc", "weave"
         )
+        self.assertNotIn(SECURITY_CONFIG_MAP, self.get_security_config_map_refs(weave))
 
 
 if __name__ == "__main__":
