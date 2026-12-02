@@ -5,6 +5,8 @@ templates:
   - charts/glue/templates/deployment.yaml
   - charts/parquet/templates/cronjob.yaml
   - charts/console/templates/deployment.yaml
+  - charts/executor/templates/deployment.yaml
+  - charts/agent-pulse/templates/deployment.yaml
 release:
   name: wandb
 set:
@@ -82,12 +84,38 @@ tests:
             configMapRef:
               name: wandb-security-configmap
 
-  - it: does not import the Security ConfigMap in unrelated services
+  - it: imports the Security ConfigMap in console by default
     template: charts/console/templates/deployment.yaml
     asserts:
-      - notContains:
+      - contains:
           path: spec.template.spec.containers[0].envFrom
           content:
             configMapRef:
               name: wandb-security-configmap
+  - it: imports the Security ConfigMap in executor by default
+    template: charts/executor/templates/deployment.yaml
+    set:
+      executor.install: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            configMapRef:
+              name: wandb-security-configmap
+  - it: skips global env and envFrom for an opt-out service
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-connections
+      weave-trace.install: true
+      global.extraEnv.GORILLA_TEST_GLOBAL_ENV: value
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value: null
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GORILLA_TEST_GLOBAL_ENV
           any: true
