@@ -97,6 +97,27 @@ Create the name of the service account to use
 {{- end }}
 
 {{/*
+Resolve the customer bucket from the Console snapshot before global.bucket.
+Keep this precedence identical to "wandb.bucket.effective" in
+operator-wandb/templates/_bucket.tpl.
+*/}}
+{{- define "wandb-base.customerBucket" -}}
+  {{- $global := default (dict) .Values.global -}}
+  {{- $bucket := default (dict) $global.bucket -}}
+  {{- $secret := lookup "v1" "Secret" .Release.Namespace (printf "%s-bucket" .Release.Name) | default dict -}}
+  {{- $metadata := default (dict) $secret.metadata -}}
+  {{- $annotations := default (dict) $metadata.annotations -}}
+  {{- if eq (get $annotations "wandb.ai/console-managed") "true" -}}
+    {{- $settings := fromJson (get $annotations "wandb.ai/bucket-settings" | default "") -}}
+    {{- $hasValidSettings := and (kindIs "map" $settings) (not (hasKey $settings "Error")) (not (empty (get $settings "provider"))) (not (empty (get $settings "name"))) -}}
+    {{- if $hasValidSettings -}}
+      {{- $bucket = $settings -}}
+    {{- end -}}
+  {{- end -}}
+{{- toYaml $bucket -}}
+{{- end }}
+
+{{/*
 Use the shared account only for workloads that already opt into Azure workload
 identity. This keeps legacy bucket-scoped identities and key-based BYOB on
 their component accounts.
@@ -109,7 +130,7 @@ their component accounts.
     {{- fail "global.azureStorageIdentity.serviceAccount.mode must be shared, component, or grouped" -}}
   {{- end -}}
   {{- $globalConfigured := and (not (empty $identity.tenantId)) (not (empty $identity.clientId)) -}}
-  {{- $bucket := default (dict) .Values.global.bucket -}}
+  {{- $bucket := include "wandb-base.customerBucket" . | fromYaml | default dict -}}
   {{- $hasCustomerBucket := not (empty $bucket.name) -}}
   {{- $defaultBucket := default (dict) .Values.global.defaultBucket -}}
   {{- $usesDeploymentIdentity := or
