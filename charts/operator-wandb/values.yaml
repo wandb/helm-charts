@@ -10,6 +10,24 @@
 
 # The global properties are used to configure multiple charts at once.
 global:
+  # Optional security settings for wandb-base workloads and W&B Helm test Pods.
+  # Dependency charts use their own security settings.
+  workloadSecurityProfile:
+    enabled: false
+  # Master gate for existing primary/secondary Ingress resources; retains certificates.
+  # For Internal Use Only
+  legacyIngress: true
+  # Creates a parallel HTTPS Traefik Ingress with the IP allowlist attached.
+  # For Internal Use Only
+  traefikIngress: false
+  # For Internal Use Only
+  ipAllowList:
+    enabled: false
+    # Platform-owned and customer-owned IPv4/IPv6 CIDRs; effective policy is their union.
+    # Disabled policy with CIDRs emits a warning. Enabled policy requires at least one CIDR.
+    systemCIDRs: []
+    userCIDRs: []
+
   # This should be the fqdn of where your users will be accessing the instance.
   host: "http://localhost:8080"
 
@@ -103,6 +121,9 @@ global:
   # priorityClassName: "high-priority"
 
   extraEnvFrom: {}
+  # Secrets or ConfigMaps whose keys become env vars in every wandb-base
+  # container, e.g. my-env-secret: secretRef. Explicit env values win.
+  envFrom: {}
   extraEnv: {}
 
   # Global volumes applied to all pods
@@ -130,6 +151,11 @@ global:
       name: ""
       rootPasswordKey: "MYSQL_ROOT_PASSWORD"
       passwordKey: "MYSQL_PASSWORD"
+    # Name of a Secret with host, port, database, user and password keys.
+    # When set, MYSQL_HOST/PORT/DATABASE/USER/PASSWORD come from it and the
+    # values above are not used for them. caCert, rdsIamAuth and awsRegion
+    # still come from values because they change the rendered manifests.
+    fromSecret: ""
   #
   # FOR ADVANCED USERS:
   # the following mysql config options can passed as maps/objects
@@ -172,6 +198,10 @@ global:
   slack:
     secret: ""
     clientId: ""
+    # Use an existing Secret with the fixed GORILLA_SLACK_* and SLACK_* keys.
+    # Empty name creates <release>-slack-secret, seeded from the inline values.
+    slackSecret:
+      name: ""
 
   otel:
     traces:
@@ -187,6 +217,9 @@ global:
   # This section configures how weave-trace connects to ClickHouse.
   # It does NOT control the ClickHouse server itself.
   #
+  # hostSecret.name can provide the default/empty legacy host from an ESO-synced
+  # Secret. A custom inline host or host valueFrom map takes precedence.
+  #
   # NOTE: When the bundled clickhouse subchart is installed (clickhouse.install: true),
   # the subchart's auth.existingSecret is wired to passwordSecret below via the
   # wandb.clickhouse.passwordSecret helper. This means passwordSecret.name controls
@@ -201,6 +234,9 @@ global:
     passwordSecret:
       name: ""
       passwordKey: "CLICKHOUSE_PASSWORD"
+    hostSecret:
+      name: ""
+      hostKey: "host"
     database: "weave_trace_db"
     user: "default"
     # Required when using replicated services on self-managed ClickHouse (not ClickHouse Cloud).
@@ -237,6 +273,20 @@ global:
   #       secretKeyRef:
   #         name: "clickhouse-settings-secret"
   #         key: "password"
+  #
+  # A hostSecret reference can be used instead of a literal/default host:
+  #   hostSecret:
+  #     name: "clickhouse-settings-secret"
+  #     hostKey: "endpoint"
+
+  # Weave usage billing connection for Glue, the only Gorilla service that
+  # polls Weave usage. When name is set, GORILLA_WEAVE_CLICKHOUSE_ADDRESS/_SECRET
+  # are read from this Secret unless an explicit env value (e.g.
+  # global.extraEnv) sets them.
+  weaveBillingClickhouse:
+    secretName: ""
+    addressKey: "address"
+    secretKey: "secret"
 
   weaveTrace:
     # Selects which ClickHouse connection is rendered into Weave Trace workloads.
@@ -326,6 +376,17 @@ global:
         enabled: false
         user: {}
         password: {}
+    # Weave usage billing for glue, used instead of
+    # global.weaveBillingClickhouse when Weave Trace resolves to OLAP. It reads
+    # the Weave Trace schema over the native port. Billing stays unset unless
+    # user and password are set here; it never inherits the default identity.
+    # Like other OLAP features it merges over default only: set host and
+    # database here too if weaveTrace overrides them.
+    weaveBilling:
+      enabled: false
+      database: "weave_trace_db"
+      params:
+        auto-create: "false"
 
   #
   # FOR ADVANCED USERS:
@@ -381,8 +442,10 @@ global:
 
   #
   # For Advanced Users:
-  # the following email config options can passed as maps/objects
-  # so that their values can be pulled by existing secrets populated by other systems
+  # SMTP fields can use existing Kubernetes env sources (valueFrom or value).
+  # Supplied references are passed directly to pods; Helm never copies their values.
+  # Inline/default values are stored in <release>-smtp-secret using fixed env keys.
+  # Console-owned Secret data is preserved on upgrades.
   #
   # email:
   #   smtp:
@@ -453,6 +516,9 @@ global:
       # App/API import the selected ConfigMap through envFrom; key names are fixed.
       oidcConfigMap:
         name: ""
+      # Empty name: Helm always creates the Secret, empty if no inline secret is set.
+      # Once Console marks it wandb.ai/console-managed: "true", lookup preserves its live data.
+      # Set a name to reference an existing external Secret instead.
       oidcSecret:
         name: ""
         secretKey: "OIDC_SECRET"
@@ -539,6 +605,10 @@ global:
     secret:
       secretName: ""
       secretKey: "REDIS_PASSWORD"
+    # Name of a Secret with host, port and password keys. When set,
+    # REDIS_HOST/PORT/PASSWORD come from it. params and caCert still come
+    # from values because they change the rendered manifests.
+    fromSecret: ""
 
   bigtable:
     v3:
@@ -558,6 +628,22 @@ global:
     # When enabled, historyStore will query the history-reader gRPC service
     # first (backed by ClickHouse).
     historyReaderEnabled: false
+    # Selects the live store that parquet export reads from
+    # (GORILLA_PARQUET_LIVE_HISTORY_STORE on api, app, glue, executor and
+    # parquet).
+    # "auto" uses Bigtable when it is enabled and MySQL otherwise.
+    # "clickhouse" uses the global.olap.history connection and requires
+    # global.olap.history.enabled. It also requires history-updater, which
+    # writes that store; global.olap.default.enabled alone does not install
+    # it, so set global.olap.history.enabled or history-updater.install.
+    # HISTORY_* and GORILLA_PARQUET_LIVE_HISTORY_STORE must not be set through
+    # global or reader env channels, including reader jobs and cronJobs.
+    # Gorilla sizes unset GORILLA_PARQUET_POLICY_* export settings by t-shirt
+    # size only for a MySQL live store, so "clickhouse" also changes them to
+    # EXPORT_BACKFILLER_CONCURRENCY=100, ROWS_BEFORE_PARTIAL_EXPORT=100000,
+    # FILESTREAM_SIZE_BEFORE_PARTIAL_EXPORT=20000000 and
+    # MIN_ROWS_PER_ROW_GROUP=64000. Set them explicitly where that matters.
+    liveStore: auto
 
   pubSub:
     enabled: false
@@ -645,13 +731,15 @@ global:
   executor:
     enabled: false
 
-  settingsMigrationJob:
-    debug: false
-    dryRun: true
-
   # GCP only value: a CloudArmor policy to be attached to the gce LoadBalancer via a BackendConfig.
   # https://cloud.google.com/kubernetes-engine/docs/how-to/ingress-configuration#cloud_armor
   gcpSecurityPolicy: ""
+
+  # GCP only value: response headers the gce LoadBalancer adds to every response from each
+  # Service, via the same BackendConfig, e.g. ["Strict-Transport-Security: max-age=31536000"].
+  # Empty renders no customResponseHeaders block.
+  # https://cloud.google.com/kubernetes-engine/docs/how-to/ingress-configuration#response_headers
+  gcpCustomResponseHeaders: []
 
   statsig:
     apiKey: ""
@@ -668,7 +756,16 @@ ingress:
   install: true
   create: true
   nameOverride: ""
+  # GCP only: answer plain HTTP on the primary gce Ingress with a 308 redirect to
+  # HTTPS through a GKE FrontendConfig. Requires the GKE FrontendConfig CRD.
+  # Ignored when issuer.create is set, which already turns HTTP off.
+  # Needs operator chart 1.4.11 or later, which grants the operator frontendconfigs.
+  # On an older operator, enabling this blocks the install's whole Helm upgrade.
+  redirectToHttps: false
   defaultBackend: "app"
+  console:
+    # Route /console to <release>-console even when console.install is false (separately deployed Console).
+    enabled: true
   annotations: {}
   labels: {}
   tls: []
@@ -707,6 +804,9 @@ artifactsGc:
   DeleteFilesNumWorkers: 0
 
 api:
+  # Reads/writes application secrets and reads its namespace.
+  workloadSecurityProfile:
+    automountServiceAccountToken: true
   podLabels:
     azure.workload.identity/use: '{{ include `wandb.azureStorageIdentityEnabled` . }}'
   service:
@@ -727,14 +827,17 @@ api:
           optional: true
   envFrom:
     '{{ include "wandb.oidc.configMapName" . }}': "configMapRef"
+    '{{ include "wandb.slack.secretName" . }}': "secretRef"
     "{{ .Release.Name }}-bucket-configmap": "configMapRef"
     "{{ .Release.Name }}-redis-configmap": "configMapRef"
     "{{ .Release.Name }}-kafka-configmap": "configMapRef"
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-api-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
     "{{ .Release.Name }}-gorilla-session-key": "secretRef"
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.sessionKeyEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
@@ -742,10 +845,10 @@ api:
     - '{{ include "wandb.mysqlEnvs" . }}'
     - '{{ include "wandb.redisEnvs" . }}'
     - '{{ include "wandb.queueEnvs" . }}'
+    - '{{ include "wandb.liveHistoryStoreEnvs" . }}'
     - '{{ include "wandb.historyStoreEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.oidcEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.rateLimitEnvs" . }}'
@@ -826,7 +929,11 @@ api:
   volumes:
     - name: temp-dir
       emptyDir: {}
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   size: ""
   sizing:
@@ -907,6 +1014,9 @@ api:
           minReplicas: 2
 
 app:
+  # Reads/writes application secrets and reads its namespace.
+  workloadSecurityProfile:
+    automountServiceAccountToken: true
   podLabels:
     azure.workload.identity/use: '{{ include `wandb.azureStorageIdentityEnabled` . }}'
   install: true
@@ -933,6 +1043,7 @@ app:
           optional: true
   envFrom:
     '{{ include "wandb.oidc.configMapName" . }}': "configMapRef"
+    '{{ include "wandb.slack.secretName" . }}': "secretRef"
     "{{ .Release.Name }}-bucket-configmap": "configMapRef"
     "{{ .Release.Name }}-redis-configmap": "configMapRef"
     "{{ .Release.Name }}-kafka-configmap": "configMapRef"
@@ -940,11 +1051,18 @@ app:
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-api-configmap": "configMapRef"
     "{{ .Release.Name }}-glue-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
     "{{ .Release.Name }}-gorilla-session-key": "secretRef"
     "{{ .Release.Name }}-frontend-configmap": "configMapRef"
     "{{ .Release.Name }}-app-configmap": "configMapRef"
     "{{ .Release.Name }}-local-configmap": "configMapRef"
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
+  podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.sessionKeyEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
@@ -952,10 +1070,10 @@ app:
     - '{{ include "wandb.mysqlEnvs" . }}'
     - '{{ include "wandb.redisEnvs" . }}'
     - '{{ include "wandb.queueEnvs" . }}'
+    - '{{ include "wandb.liveHistoryStoreEnvs" . }}'
     - '{{ include "wandb.historyStoreEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.oidcEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.rateLimitEnvs" . }}'
@@ -1076,6 +1194,9 @@ app:
           memory: 8Gi
 
 appRenamePreHook:
+  # Uses kubectl to annotate Deployments before upgrade.
+  workloadSecurityProfile:
+    automountServiceAccountToken: true
   install: true
   kind: Job
   globalOptOut:
@@ -1112,6 +1233,9 @@ appRenamePreHook:
         verbs: ["get", "patch"]
 
 appRenamePostHook:
+  # Uses kubectl to watch and delete old Deployments after upgrade.
+  workloadSecurityProfile:
+    automountServiceAccountToken: true
   install: true
   kind: Job
   globalOptOut:
@@ -1148,6 +1272,9 @@ appRenamePostHook:
         verbs: ["get", "delete", "list", "watch"]
 
 console:
+  # Reads cluster diagnostics and manages configuration secrets.
+  workloadSecurityProfile:
+    automountServiceAccountToken: true
   podLabels:
     azure.workload.identity/use: '{{ include `wandb.azureStorageIdentityEnabled` . }}'
   install: true
@@ -1255,7 +1382,9 @@ executor:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-executor-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
@@ -1266,14 +1395,17 @@ executor:
     - '{{ include "wandb.historyStoreEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.sslCertEnvs" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
   env:
     GORILLA_TASK_QUEUE:
       value: '{{ include "wandb.executor.taskQueue" . }}'
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   containers:
     executor:
@@ -1385,7 +1517,9 @@ filemeta:
     "{{ .Release.Name }}-redis-configmap": "configMapRef"
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
@@ -1394,11 +1528,14 @@ filemeta:
     - '{{ include "wandb.queueEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.sslCertEnvs" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   containers:
     filemeta:
@@ -1555,7 +1692,9 @@ filestream:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-filestream-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
@@ -1565,14 +1704,17 @@ filestream:
     - '{{ include "wandb.historyStoreEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.sslCertEnvs" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
   env:
     GORILLA_FILE_STREAM_WORKER_SOURCE_ADDRESS:
       value: '{{ include "wandb.fileStreamStoreConsumer" . }}'
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   containers:
     filestream:
@@ -1671,7 +1813,9 @@ flat-run-fields-updater:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-flat-run-fields-updater-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
     - '{{ include "wandb.mysqlEnvs" . }}'
@@ -1680,7 +1824,6 @@ flat-run-fields-updater:
     - '{{ include "wandb.historyStoreEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.sslCertEnvs" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
@@ -1707,7 +1850,11 @@ flat-run-fields-updater:
   image:
     repository: wandb/megabinary
     tag: latest
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   size: ""
   sizing:
@@ -1973,7 +2120,9 @@ history-updater:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-history-updater-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
     - '{{ include "wandb.mysqlEnvs" . }}'
@@ -1983,11 +2132,14 @@ history-updater:
     - '{{ include "wandb.historyStoreEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.sslCertEnvs" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   containers:
     history-updater:
@@ -2261,6 +2413,7 @@ run-store-accelerator-run-updater:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-run-store-accelerator-run-updater-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
@@ -2273,7 +2426,10 @@ run-store-accelerator-run-updater:
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.sslCertEnvs" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   containers:
     run-store-accelerator-run-updater:
@@ -2570,6 +2726,11 @@ history-reader:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-history-reader-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
+  podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
   envTpls:
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
@@ -2798,6 +2959,9 @@ frontend:
           minReplicas: 2
 
 glue:
+  # Reads application secrets and uses Lease/Event APIs for leader election.
+  workloadSecurityProfile:
+    automountServiceAccountToken: true
   podLabels:
     azure.workload.identity/use: '{{ include `wandb.azureStorageIdentityEnabled` . }}'
   envFrom:
@@ -2807,22 +2971,25 @@ glue:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-glue-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
     - '{{ include "wandb.mysqlEnvs" . }}'
     - '{{ include "wandb.redisEnvs" . }}'
     - '{{ include "wandb.queueEnvs" . }}'
+    - '{{ include "wandb.liveHistoryStoreEnvs" . }}'
     - '{{ include "wandb.historyStoreEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.sslCertEnvs" . }}'
     - '{{ include "wandb.registrySearchEnvs" . }}'
     - '{{ include "wandb.runStoreAcceleratorEnvs" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
+    - '{{ include "wandb.weaveBillingClickhouseEnvs" . }}'
   initContainers:
     init-db:
       enabled: false
@@ -2874,7 +3041,11 @@ glue:
       volumeMounts:
         - name: temp-dir
           mountPath: /tmp/
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   image:
     repository: wandb/megabinary
@@ -2953,6 +3124,9 @@ glue:
           memory: 6Gi
 
 internalSignerPreHook:
+  # Creates and updates the internal signer Secret.
+  workloadSecurityProfile:
+    automountServiceAccountToken: true
   install: true
   kind: Job
   globalOptOut:
@@ -2982,6 +3156,9 @@ internalSignerPreHook:
         verbs: ["get", "patch", "create", "update"]
 
 metric-observer:
+  # Reads application secrets and namespace metadata.
+  workloadSecurityProfile:
+    automountServiceAccountToken: true
   podLabels:
     azure.workload.identity/use: '{{ include `wandb.azureStorageIdentityEnabled` . }}'
   install: false
@@ -3005,7 +3182,9 @@ metric-observer:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-flat-run-fields-updater-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
@@ -3015,11 +3194,14 @@ metric-observer:
     - '{{ include "wandb.historyStoreEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.sslCertEnvs" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   containers:
     metric-observer:
@@ -3161,7 +3343,9 @@ parquet:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-parquet-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
+    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
@@ -3172,11 +3356,14 @@ parquet:
     - '{{ include "wandb.historyStoreEnvs" . }}'
     - '{{ include "wandb.observabilityEnvs" . }}'
     - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.sslCertEnvs" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
+    - '{{ include "wandb.smtp.podAnnotations" . }}'
     - '{{ include "wandb.gcsFuseAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   containers:
@@ -3219,6 +3406,7 @@ parquet:
             GORILLA_GLUE_EXECUTE_TASK_NAME: "EXPORTHISTORYTOPARQUET"
           envFrom:
             "{{ .Release.Name }}-glue-configmap": "configMapRef"
+            '{{ include "wandb.security.configMapName" . }}': "configMapRef"
           resources:
             requests:
               cpu: 1
@@ -3327,7 +3515,7 @@ parquet:
 parquet-metadata-cache:
   podLabels:
     azure.workload.identity/use: '{{ include `wandb.azureStorageIdentityEnabled` . }}'
-  maxColumnChunks: 10000000
+  maxColumnChunks: "10000000"
   install: false
   serviceAccount:
     create: true
@@ -3340,6 +3528,8 @@ parquet-metadata-cache:
       - port: 9091
         protocol: TCP
         name: grpc
+  env:
+    GORILLA_FAST_PROJECTION: "true"
   envFrom:
     "{{ .Release.Name }}-bucket-configmap": "configMapRef"
     "{{ .Release.Name }}-redis-configmap": "configMapRef"
@@ -3347,6 +3537,7 @@ parquet-metadata-cache:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-parquet-metadata-cache-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
@@ -3359,7 +3550,10 @@ parquet-metadata-cache:
     - '{{ include "wandb.statsigEnvs" . }}'
     - '{{ include "wandb.license" . }}'
     - '{{ include "wandb.lumen.gorillaEnvs" .}}'
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
     - '{{ include "wandb.lumen.agent.target" . }}'
   containers:
     parquet-metadata-cache:
@@ -3389,6 +3583,9 @@ parquet-metadata-cache:
   size: ""
   sizing:
     small:
+      env:
+        GORILLA_FOOTER_BYTE_CACHE_SIZE_MB: "7500"
+        GORILLA_PROJECTED_CACHE_SIZE_MB: "4800"
       resources:
         limits:
           cpu: "6"
@@ -3402,6 +3599,9 @@ parquet-metadata-cache:
           maxReplicas: 1
           minReplicas: 1
     medium:
+      env:
+        GORILLA_FOOTER_BYTE_CACHE_SIZE_MB: "30000"
+        GORILLA_PROJECTED_CACHE_SIZE_MB: "19000"
       resources:
         limits:
           cpu: "15"
@@ -3415,6 +3615,9 @@ parquet-metadata-cache:
           maxReplicas: 1
           minReplicas: 1
     large:
+      env:
+        GORILLA_FOOTER_BYTE_CACHE_SIZE_MB: "30000"
+        GORILLA_PROJECTED_CACHE_SIZE_MB: "19000"
       resources:
         limits:
           cpu: "15"
@@ -3429,6 +3632,9 @@ parquet-metadata-cache:
           minReplicas: 1
     # At larger t-shirt sizes, reserve an entire node for parquet.
     xlarge:
+      env:
+        GORILLA_FOOTER_BYTE_CACHE_SIZE_MB: "30000"
+        GORILLA_PROJECTED_CACHE_SIZE_MB: "19000"
       resources:
         limits:
           cpu: "15"
@@ -3442,6 +3648,9 @@ parquet-metadata-cache:
           maxReplicas: 1
           minReplicas: 1
     xxlarge:
+      env:
+        GORILLA_FOOTER_BYTE_CACHE_SIZE_MB: "30000"
+        GORILLA_PROJECTED_CACHE_SIZE_MB: "19000"
       resources:
         limits:
           cpu: "15"
@@ -3454,59 +3663,6 @@ parquet-metadata-cache:
           enabled: false
           maxReplicas: 1
           minReplicas: 1
-
-settingsMigrationJob:
-  podLabels:
-    azure.workload.identity/use: '{{ include `wandb.azureStorageIdentityEnabled` . }}'
-  install: false
-  image:
-    repository: wandb/megabinary
-    tag: latest
-  role:
-    create: true
-    rules:
-      - apiGroups:
-          - ""
-        resources:
-          - secrets
-        verbs:
-          - get
-          - create
-          - list
-          - update
-          - patch
-  env:
-    SMJ_FILE_STORE:
-      value: '{{ (include "wandb.bucket" . | fromYaml).url }}'
-    SMJ_K8S_ACTIVE_SPEC_SECRET_NAME:
-      value: "wandb-spec-active"
-    SMJ_K8S_USER_SPEC_SECRET_NAME:
-      value: "wandb-spec-user"
-    SMJ_K8S_NAMESPACE:
-      valueFrom:
-        fieldRef:
-          fieldPath: metadata.namespace
-  envFrom:
-    "{{ .Release.Name }}-bucket-configmap": "configMapRef"
-  envTpls:
-    - '{{ include "wandb.bucket.cwIdentity" . }}'
-    - '{{ include "wandb.statsigEnvs" . }}'
-    - '{{ include "wandb.bucketEnvs" . }}'
-  kind: Job
-  jobs:
-    smj:
-      ttlSecondsAfterFinished: 60
-      backoffLimit: 1
-      containers:
-        smj:
-          image:
-            repository: wandb/megabinary
-            tag: latest
-          envFrom:
-            "{{ .Release.Name }}-smj-secret": "secretRef"
-          args: ["settings-migration-job"]
-  podDisruptionBudget:
-    enabled: false
 
 # Runs ClickHouse schema migrations once per helm operation as a hook Job.
 # This Job is the sole ClickHouse migrator: only its envTpls use the
@@ -3523,8 +3679,11 @@ clickhouseMigrationJob:
   # This pre-upgrade hook never connects to MySQL. Do not make it depend on a
   # MySQL CA Secret that may be created by the same upgrade the hook precedes.
   # Keep other global volumes, including custom ClickHouse trust roots.
+  # Likewise the inline CA ConfigMap is optional while global.customCACerts is
+  # empty; configured CAs stay required.
   globalOptOut:
     mysqlCaCert: true
+    requiredInlineCaCerts: true
   # The job needs no k8s API access. This also avoids a helm hook ordering
   # deadlock: same-weight hooks run sorted by name, so a dedicated
   # ServiceAccount would be created after the Job that references it.
@@ -3545,7 +3704,11 @@ clickhouseMigrationJob:
     ch-migrate:
       # Only render when at least one global.olap feature is enabled.
       enabled: '{{ include "wandb.olapAnyFeatureEnabled" . }}'
-      backoffLimit: 0
+      # Retry up to 4 times: pod backoff (10+20+40+80s) gives ClickHouse Cloud
+      # about 150s to wake or finish a slow native handshake, within the 900s
+      # deadline. Handshake failures precede any DDL, so retrying is safe; a
+      # dirty database still fails fast on every attempt.
+      backoffLimit: 4
       activeDeadlineSeconds: 900
       volumes:
         - name: temp-dir
@@ -3749,6 +3912,108 @@ weave:
           enabled: true
           maxReplicas: 6
           minReplicas: 2
+
+# Enable Lens as a group; individual services may opt out with install: false.
+agent-lens:
+  install: false
+
+agent-pulse:
+  # Omit install to follow agent-lens.install; only false is a supported override.
+  # Supply the approved service release. Pulse is released separately from Gorilla.
+  image:
+    repository: wandb/agent-pulse
+    tag: ""
+    digest: ""
+  globalOptOut:
+    env: true
+  replicaCount: 1
+  autoscaling:
+    horizontal:
+      enabled: false
+    vertical:
+      enabled: false
+    keda:
+      enabled: false
+  serviceAccount:
+    create: true
+    automount: false
+  automountServiceAccountToken: false
+  role:
+    create: false
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  # Existing Secret, populated by the installation's secret-delivery owner.
+  # DATABASE_URL must select a separate Lens database/user on the MI MySQL server.
+  # CLICKHOUSE_URL is the Trace cluster's HTTP(S) endpoint, not its native port.
+  connectionSecret: ""
+  routing:
+    apiBaseUrl: ""
+    traceBaseUrl: ""
+    cookieName: wandb
+  envFrom: {}
+  env:
+    # Older images default to development without APP_ENV; retain for #1449 image rollbacks.
+    APP_ENV: production
+    PORT: "4000"
+    POOL_SIZE: "5"
+  envTpls:
+    - '{{ include "wandb.agentPulseEnvs" . }}'
+  containers:
+    agent-pulse:
+      command: [/usr/local/bin/wandb-entrypoint]
+      args: [/app/bin/agent-pulse-server]
+      ports:
+        - name: http
+          containerPort: 4000
+          protocol: TCP
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      startupProbe:
+        httpGet:
+          path: /health
+          port: http
+        failureThreshold: 30
+        periodSeconds: 2
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: http
+        periodSeconds: 5
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: http
+        periodSeconds: 10
+      volumeMounts:
+        - name: temp-dir
+          mountPath: /tmp
+  volumes:
+    - name: temp-dir
+      emptyDir: {}
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  service:
+    enabled: true
+    internal: true
+    type: ClusterIP
+    ports:
+      - name: http
+        port: 4000
+        targetPort: 4000
+        protocol: TCP
 
 ## MCP Server -- Model Context Protocol server for AI agent access to W&B data.
 ## The server-owned profile contract is the only supported way to select tools,
@@ -4373,8 +4638,101 @@ weave-trace-agent-scoring-worker:
           maxReplicas: 8
           minReplicas: 2
 
+weave-trace-alert-worker:
+  install: false
+  serviceAccount:
+    useWeaveTraceIdentity: true
+  deploymentPostfix: "bc"
+  podLabels:
+    azure.workload.identity/use: '{{ include `wandb.weaveTraceUsesAzureWorkloadIdentity` . }}'
+  azureStorageUseSharedServiceAccount: '{{ include `wandb.weaveTraceUsesAzureWorkloadIdentity` . }}'
+  image:
+    repository: wandb/weave-trace
+    tag: latest
+  envFrom:
+    "{{ .Release.Name }}-global-secret": "secretRef"
+    "{{ .Release.Name }}-weave-trace-configmap": "configMapRef"
+  envTpls:
+    - '{{ include "wandb.weaveTraceClickhouseEnvs" . }}'
+    - '{{ include "wandb.sslCertEnvs" . }}'
+  env:
+    WANDB_INTERNAL_SERVICE_TOKEN:
+      valueFrom:
+        secretKeyRef:
+          name: weave-worker-auth
+          key: key
+  containers:
+    weave-trace-alert-worker:
+      args:
+        - "python"
+        - "-m"
+        - "src.workers.alert_worker.alert_worker"
+  size: ""
+  sizing:
+    small:
+      resources:
+        limits:
+          memory: 6Gi
+        requests:
+          cpu: "1"
+          memory: 3Gi
+      autoscaling:
+        horizontal:
+          enabled: true
+          maxReplicas: 2
+          minReplicas: 1
+    medium:
+      resources:
+        limits:
+          memory: 6Gi
+        requests:
+          cpu: "1"
+          memory: 3Gi
+      autoscaling:
+        horizontal:
+          enabled: true
+          maxReplicas: 3
+          minReplicas: 2
+    large:
+      resources:
+        limits:
+          memory: 6Gi
+        requests:
+          cpu: "1"
+          memory: 3Gi
+      autoscaling:
+        horizontal:
+          enabled: true
+          maxReplicas: 4
+          minReplicas: 2
+    xlarge:
+      resources:
+        limits:
+          memory: 6Gi
+        requests:
+          cpu: "1"
+          memory: 3Gi
+      autoscaling:
+        horizontal:
+          enabled: true
+          maxReplicas: 6
+          minReplicas: 2
+    xxlarge:
+      resources:
+        limits:
+          memory: 6Gi
+        requests:
+          cpu: "1"
+          memory: 3Gi
+      autoscaling:
+        horizontal:
+          enabled: true
+          maxReplicas: 8
+          minReplicas: 2
+
 nginx:
   install: false
+  upstreamKeepalive: false
   additionalServices: {}
   #    keycloak:
   #      host: http://keycloak:8080/keycloak
@@ -4626,6 +4984,9 @@ bufstream:
           memory: 4Gi
 
 lumen-agent:
+  # Discovers Kubernetes resources for diagnostic collection.
+  workloadSecurityProfile:
+    automountServiceAccountToken: true
   podLabels:
     azure.workload.identity/use: '{{ include `wandb.azureStorageIdentityEnabled` . }}'
   install: false
@@ -4654,6 +5015,10 @@ lumen-agent:
       - apiGroups: ["apps.wandb.com"]
         resources: ["weightsandbiases"]
         verbs: ["get", "list"]
+  envFromTpls:
+    - '{{ include "wandb.bucket.envFrom" . }}'
+  podAnnotationsTpls:
+    - '{{ include "wandb.bucket.podAnnotations" . }}'
   envTpls:
     - '{{ include "wandb.bucketEnvs" . }}'
   cronJobs:
@@ -4821,3 +5186,16 @@ clickhouse:
       size: 8Gi
       storageClass: ""
       mountPath: /var/lib/clickhouse-keeper
+
+# Per-hook overrides inherit global.workloadSecurityProfile. Image runtime flags
+# must be validated separately: Python verification hooks install packages.
+testHooks:
+  workloadSecurityProfile: {}
+  connection:
+    workloadSecurityProfile: {}
+  weave:
+    workloadSecurityProfile: {}
+  mcp:
+    workloadSecurityProfile: {}
+  olap:
+    workloadSecurityProfile: {}

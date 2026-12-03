@@ -1,3 +1,10 @@
+{{- define "wandb.globalEnvFrom" -}}
+  {{- range $name, $kind := .Values.global.envFrom }}
+- {{ $kind }}:
+    name: {{ tpl $name $ }}
+  {{- end }}
+{{- end -}}
+
 {{- define "wandb.extraEnvFrom" -}}
   {{- $global := deepCopy (get .root.Values.global "extraEnvFrom" | default (dict)) -}}
   {{- $values := deepCopy (get .root.Values "extraEnvFrom" | default (dict)) -}}
@@ -24,12 +31,34 @@ Global values will override any chart-specific values.
 {{- end -}}
 
 {{- define "wandb.redisEnvs" -}}
+  {{- with .Values.global.redis.fromSecret -}}
+- name: REDIS_PASSWORD
+  value: ""
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: "password"
+      optional: true
+- name: REDIS_HOST
+  value: ""
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: "host"
+- name: REDIS_PORT
+  value: ""
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: "port"
+  {{- else -}}
 - name: REDIS_PASSWORD
   valueFrom:
     secretKeyRef:
       name: "{{ include "wandb.redis.passwordSecret" . }}"
       key: "{{ .Values.global.redis.secret.secretKey }}"
       optional: true
+  {{- end }}
 - name: REDIS
   value: "{{ include "wandb.redis.connectionString" . | trim }}"
 - name: GORILLA_ACTIVITY_STORE_CACHE_ADDRESS
@@ -87,14 +116,10 @@ Global values will override any chart-specific values.
       name: {{ (include "wandb.bucket" . | fromYaml).secretName | quote }}
       key: {{ (include "wandb.bucket" . | fromYaml).secretKeyName | quote }}
       optional: true
-- name: BUCKET
-  value: {{ (include "wandb.bucket" . | fromYaml).url | quote }}
-- name: GORILLA_FILE_STORE
-  value: {{ (include "wandb.bucket" . | fromYaml).url | quote }}
-- name: GORILLA_RUN_UPDATE_SHADOW_QUEUE_OVERFLOW_BUCKET_STORE
-  value: {{ (include "wandb.bucket" . | fromYaml).url | quote }}
-- name: GORILLA_STORAGE_BUCKET
-  value: {{ (include "wandb.bucket" . | fromYaml).url | quote }}
+{{ include "wandb.bucket.externalConnectionEnv" (dict "root" . "name" "BUCKET") }}
+{{ include "wandb.bucket.externalConnectionEnv" (dict "root" . "name" "GORILLA_FILE_STORE") }}
+{{ include "wandb.bucket.externalConnectionEnv" (dict "root" . "name" "GORILLA_RUN_UPDATE_SHADOW_QUEUE_OVERFLOW_BUCKET_STORE") }}
+{{ include "wandb.bucket.externalConnectionEnv" (dict "root" . "name" "GORILLA_STORAGE_BUCKET") }}
 {{- end -}}
 
 {{- define "wandb.bucket.cwIdentity" -}}
@@ -163,49 +188,12 @@ Global values will override any chart-specific values.
   */ -}}
 
   {{- if not .Values.global.mysql.rdsIamAuth }}
-    {{- if kindIs "map" .Values.global.mysql.password }}
-- name: MYSQL_PASSWORD
-{{- toYaml .Values.global.mysql.password | nindent 2 }}
-    {{- else }}
-- name: MYSQL_PASSWORD
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "wandb.mysql.passwordSecret" . | quote}}
-      key: "{{ .Values.global.mysql.passwordSecret.passwordKey }}"
-    {{- end }}
+    {{- include "wandb.mysql.passwordEnv" . | nindent 0 }}
   {{- end }}
-
-  {{- if kindIs "map" .Values.global.mysql.port }}
-- name: MYSQL_PORT
-{{- toYaml .Values.global.mysql.port | nindent 2 }}
-  {{- else }}
-- name: MYSQL_PORT
-  value: "{{ include "wandb.mysql.port" . }}"
-  {{- end }}
-
-  {{- if kindIs "map" .Values.global.mysql.host }}
-- name: MYSQL_HOST
-{{- toYaml .Values.global.mysql.host | nindent 2 }}
-  {{- else }}
-- name: MYSQL_HOST
-  value: "{{ include "wandb.mysql.host" . }}"
-  {{- end }}
-
-  {{- if kindIs "map" .Values.global.mysql.database }}
-- name: MYSQL_DATABASE
-{{- toYaml .Values.global.mysql.database | nindent 2 }}
-  {{- else }}
-- name: MYSQL_DATABASE
-  value: "{{ include "wandb.mysql.database" . }}"
-  {{- end }}
-
-  {{- if kindIs "map" .Values.global.mysql.user }}
-- name: MYSQL_USER
-{{- toYaml .Values.global.mysql.user | nindent 2 }}
-  {{- else }}
-- name: MYSQL_USER
-  value: "{{ include "wandb.mysql.user" . }}"
-  {{- end -}}
+  {{- include "wandb.mysql.settingEnv" (dict "root" . "name" "MYSQL_PORT" "key" "port") | nindent 0 }}
+  {{- include "wandb.mysql.settingEnv" (dict "root" . "name" "MYSQL_HOST" "key" "host") | nindent 0 }}
+  {{- include "wandb.mysql.settingEnv" (dict "root" . "name" "MYSQL_DATABASE" "key" "database") | nindent 0 }}
+  {{- include "wandb.mysql.settingEnv" (dict "root" . "name" "MYSQL_USER" "key" "user") | nindent 0 }}
 
   {{- if or (kindIs "map" .Values.global.mysql.caCert) (and (kindIs "string" .Values.global.mysql.caCert) (ne .Values.global.mysql.caCert "")) }}
 - name: MYSQL_CA_CERT_PATH
@@ -270,6 +258,12 @@ Global values will override any chart-specific values.
   {{- if kindIs "map" .Values.global.clickhouse.host }}
 - name: WF_CLICKHOUSE_HOST
 {{- toYaml .Values.global.clickhouse.host | nindent 2 }}
+  {{- else if eq (include "wandb.clickhouse.hostFromSecret" .) "true" }}
+- name: WF_CLICKHOUSE_HOST
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.global.clickhouse.hostSecret.name | quote }}
+      key: {{ .Values.global.clickhouse.hostSecret.hostKey | quote }}
   {{- else }}
 - name: WF_CLICKHOUSE_HOST
   value: "{{ include "wandb.clickhouse.host" . }}"
@@ -317,6 +311,44 @@ Global values will override any chart-specific values.
       name: {{ include "wandb.clickhouse.passwordSecret" . | quote}}
       key: "{{ .Values.global.clickhouse.passwordSecret.passwordKey }}"
   {{- end -}}
+{{- end -}}
+
+{{- define "wandb.weaveBillingClickhouseEnvs" -}}
+  {{- $billing := .Values.global.weaveBillingClickhouse -}}
+  {{- $olapBilling := include "wandb.olapConfig" (dict "root" . "featureName" "weaveBilling") | fromYaml -}}
+  {{- $profile := default (dict) .Values.global.olap.weaveBilling -}}
+  {{- /*
+    Billing must not inherit the shared, typically privileged, default identity.
+    Without its own user and password, leave billing unset instead of failing
+    the whole render, matching how OLAP features avoid fail-fast validation.
+  */ -}}
+  {{- $hasBillingIdentity := and (not (empty $profile.user)) (not (empty $profile.password)) -}}
+  {{- $billingConfigured := or $olapBilling.enabled $billing.secretName -}}
+  {{- if $billingConfigured }}
+    {{- /*
+      Billing reads the usage Weave Trace writes, so it follows Weave Trace's
+      source: an OLAP install never falls back to the legacy Secret.
+    */}}
+    {{- if eq (include "wandb.weaveTraceClickhouseSource" .) "olap" }}
+      {{- if and $olapBilling.enabled $hasBillingIdentity }}
+{{ include "wandb.olapFeatureEnvs" (dict "root" . "featureName" "weaveBilling" "envVarPrefix" "WEAVE_BILLING" "finalEnvName" "GORILLA_WEAVE_CLICKHOUSE_ADDRESS") }}
+      {{- end }}
+    {{- else if $billing.secretName }}
+      {{- /* Managed specs can reference this Secret before GSM backfill; absent keys should leave env vars unset. */}}
+- name: GORILLA_WEAVE_CLICKHOUSE_ADDRESS
+  valueFrom:
+    secretKeyRef:
+      name: {{ $billing.secretName | quote }}
+      key: {{ $billing.addressKey | quote }}
+      optional: true
+- name: GORILLA_WEAVE_CLICKHOUSE_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ $billing.secretName | quote }}
+      key: {{ $billing.secretKey | quote }}
+      optional: true
+    {{- end }}
+  {{- end }}
 {{- end -}}
 
 {{- define "wandb.clickhouseEnvs" -}}
@@ -491,7 +523,7 @@ Global values will override any chart-specific values.
       name: {{ $secretName | quote }}
       key: {{ $secretKey | quote }}
     {{- end }}
-    {{- $finalConnectionUrl := printf "%s://$(%s_USER):$(%s_PASSWORD)@$(%s_HOST):$(%s_PORT)/$(%s_DATABASE)$(%s_PARAMS)" $config.type $prefix $prefix $prefix $prefix $prefix $prefix }}
+    {{- $finalConnectionUrl := include "wandb.olapConnectionUrl" (dict "type" $config.type "envVarPrefix" $prefix) }}
 - name: {{ $prefix }}_PARAMS
   value: {{ include "wandb.olapParamsQuery" (dict "params" $config.params) | quote }}
 - name: {{ .finalEnvName }}
@@ -529,6 +561,13 @@ Global values will override any chart-specific values.
 {{- include "wandb.olapFeatureEnvs" (dict "root" . "featureName" "history" "envVarPrefix" "HISTORY" "finalEnvName" "GORILLA_HISTORY_STORAGE_ENGINE_ADDRESS") -}}
 {{- end -}}
 
+{{- define "wandb.liveHistoryStoreEnvs" -}}
+  {{- /* api, app and glue need the history connection only to read the ClickHouse live store. */ -}}
+  {{- if eq (include "wandb.liveHistoryStoreIsClickhouse" .) "true" -}}
+{{- include "wandb.historyEnvs" . -}}
+  {{- end -}}
+{{- end -}}
+
 {{- define "wandb.historyMigrateEnvs" -}}
 {{- include "wandb.olapFeatureEnvs" (dict "root" . "featureName" "history" "envVarPrefix" "HISTORY" "emitMigrate" true "migratePrefix" "HISTORY" "finalEnvName" "GORILLA_HISTORY_STORAGE_ENGINE_ADDRESS") -}}
 {{- end -}}
@@ -553,102 +592,6 @@ Global values will override any chart-specific values.
   value: {{ include "wandb.fileStreamStoreProducer" . | quote }}
 - name: GORILLA_RUN_UPDATE_SHADOW_QUEUE_ADDR
   value: {{ include "wandb.runUpdateShadowTopicProducer" . | quote }}
-{{- end -}}
-
-{{- define "wandb.smtpEnvs" -}}
-  {{- /*
-    ATTENTION!
-
-    SMTP_PASSWORD, SMTP_PORT, SMTP_HOST, SMTP_USER, GORILLA_EMAIL_FROM_ADDRESS
-
-    Are all set in the values.yaml under global.email.smtp.(host,port,user,password,mailFrom)
-
-    The following blocks enable values to be provided in one of two ways:
-
-    AS STANDARD:
-      email:
-        smtp:
-          host: "smtp.example.com"
-          port: 587
-          user: "noreply@example.com"
-          password: "supersafe"
-          mailFrom: "noreply@example.com"
-
-    AS K8s REFS:
-      email:
-        smtp:
-          host:
-            valueFrom:
-              secretKeyRef:
-                name: "smtp-settings-secret"
-                key: "host"
-          port:
-            valueFrom:
-              secretKeyRef:
-                name: "smtp-settings-secret"
-                key: "port"
-          user:
-            valueFrom:
-              secretKeyRef:
-                name: "smtp-settings-secret"
-                key: "user"
-          password:
-            valueFrom:
-              secretKeyRef:
-                name: "smtp-settings-secret"
-                key: "password"
-          mailFrom:
-            valueFrom:
-              secretKeyRef:
-                name: "smtp-settings-secret"
-                key: "mailFrom"
-  */ -}}
-
-  {{- if kindIs "map" .Values.global.email.smtp.host }}
-- name: SMTP_HOST
-{{- toYaml .Values.global.email.smtp.host | nindent 2 }}
-  {{- else }}
-- name: SMTP_HOST
-  value: "{{ include "wandb.smtp.host" . }}"
-  {{- end }}
-
-  {{- if kindIs "map" .Values.global.email.smtp.port -}}
-- name: SMTP_PORT
-{{- toYaml .Values.global.email.smtp.port | nindent 2 }}
-  {{- else }}
-- name: SMTP_PORT
-  value: "{{ include "wandb.smtp.port" . }}"
-  {{- end }}
-
-  {{- if kindIs "map" .Values.global.email.smtp.user }}
-- name: SMTP_USER
-{{- toYaml .Values.global.email.smtp.user | nindent 2 }}
-  {{- else }}
-- name: SMTP_USER
-  value: "{{ include "wandb.smtp.user" . }}"
-  {{- end }}
-
-  {{- if kindIs "map" .Values.global.email.smtp.password }}
-- name: SMTP_PASSWORD
-{{- toYaml .Values.global.email.smtp.password | nindent 2 }}
-  {{- else }}
-- name: SMTP_PASSWORD
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "wandb.smtp.internalSecretName" . | quote }}
-      key: {{ include "wandb.smtp.internalSecretKey" . | quote }}
-  {{- end }}
-
-- name: GORILLA_EMAIL_SINK
-  value: "{{ include "wandb.emailSink" . | trim }}"
-
-  {{- if kindIs "map" .Values.global.email.smtp.mailFrom }}
-- name: GORILLA_EMAIL_FROM_ADDRESS
-{{- toYaml .Values.global.email.smtp.mailFrom | nindent 2 }}
-  {{- else if ne .Values.global.email.smtp.mailFrom "" }}
-- name: GORILLA_EMAIL_FROM_ADDRESS
-  value: "{{ include "wandb.smtp.mailFrom" . }}"
-  {{- end }}
 {{- end -}}
 
 {{- define "wandb.downwardEnvs" -}}

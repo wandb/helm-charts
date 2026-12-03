@@ -9,10 +9,13 @@
 "registrySearch" (list "GORILLA_REGISTRY_SEARCH_ADDRESS" "MIGRATE_ARTIFACTS_DB")
 "runStoreAccelerator" (list "GORILLA_RUN_STORE_ACCELERATOR_ADDRESS" "MIGRATE_RUN_STORE_ACCELERATOR_DB" "MIGRATE_RUNS_ACCELERATOR_DB")
 -}}
-{{- /* Weave Trace runs its Python migrator in the workload's initContainer. */ -}}
-{{- $featuresWithOwnMigrator := list "weaveTrace" -}}
+{{- /*
+  Weave Trace runs its Python migrator in the workload's initContainer.
+  Weave billing only reads the schema Weave Trace migrates.
+*/ -}}
+{{- $featuresWithoutMigrateJob := list "weaveTrace" "weaveBilling" -}}
 {{- range $featureName, $featureConfig := .Values.global.olap -}}
-  {{- if and (ne $featureName "default") (not (has $featureName $featuresWithOwnMigrator)) -}}
+  {{- if and (ne $featureName "default") (not (has $featureName $featuresWithoutMigrateJob)) -}}
     {{- $config := include "wandb.olapConfig" (dict "root" $ "featureName" $featureName) | fromYaml -}}
     {{- if $config.enabled -}}
       {{- if not (hasKey $featureSpecificVars $featureName) -}}
@@ -30,8 +33,18 @@ metadata:
   annotations:
     "helm.sh/hook": test
 spec:
+      {{- $profile := include "wandb.testSecurityProfile" (dict "root" $ "name" "olap") | fromYaml }}
+      {{- if $profile.enabled }}
+  automountServiceAccountToken: {{ $profile.automountServiceAccountToken }}
+  securityContext:
+    {{- include "wandb-base.podSecurityProfile" (dict "context" dict "profile" $profile) | nindent 4 }}
+      {{- end }}
   containers:
     - name: test-olap-envs
+      {{- if $profile.enabled }}
+      securityContext:
+        {{- include "wandb-base.containerSecurityProfile" (dict "context" dict "profile" $profile) | nindent 8 }}
+      {{- end }}
       image: us-docker.pkg.dev/wandb-production/public/python:3.12
       env:
         {{- include (printf "wandb.%sMigrateEnvs" $featureName) $ | nindent 8 }}

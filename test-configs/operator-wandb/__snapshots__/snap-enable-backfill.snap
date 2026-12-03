@@ -262,6 +262,11 @@ metadata:
   name: chartsnap-bucket
   labels:
 data:
+  BUCKET: "czM6Ly9taW5pbzp0ZXN0cGFzc3dvcmRAbWluaW86OTAwMC9idWNrZXQ="
+  GORILLA_FILE_STORE: "czM6Ly9taW5pbzp0ZXN0cGFzc3dvcmRAbWluaW86OTAwMC9idWNrZXQ="
+  GORILLA_RUN_UPDATE_SHADOW_QUEUE_OVERFLOW_BUCKET_STORE: "czM6Ly9taW5pbzp0ZXN0cGFzc3dvcmRAbWluaW86OTAwMC9idWNrZXQ="
+  GORILLA_STORAGE_BUCKET: "czM6Ly9taW5pbzp0ZXN0cGFzc3dvcmRAbWluaW86OTAwMC9idWNrZXQ="
+  SMJ_FILE_STORE: "czM6Ly9taW5pbzp0ZXN0cGFzc3dvcmRAbWluaW86OTAwMC9idWNrZXQ="
   ACCESS_KEY: bWluaW8=
   SECRET_KEY: dGVzdHBhc3N3b3Jk
 ---
@@ -291,10 +296,6 @@ metadata:
     "reflector.v1.k8s.emberstack.com/reflection-allowed-namespaces": "chartsnap-.*"
 data:
   GORILLA_STATSIG_KEY:
-  GORILLA_SLACK_CLIENT_ID:
-  GORILLA_SLACK_SECRET:
-  SLACK_CLIENT_ID:
-  SLACK_SECRET:
 ---
 # Source: operator-wandb/templates/kafka.yaml
 apiVersion: v1
@@ -327,6 +328,16 @@ metadata:
 data:
   MYSQL_ROOT_PASSWORD: '###DYNAMIC_FIELD###'
   MYSQL_PASSWORD: '###DYNAMIC_FIELD###'
+---
+# Source: operator-wandb/templates/oidc.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: chartsnap-oidc-secret
+  annotations:
+    "helm.sh/resource-policy": "keep"
+  labels:
+data: {}
 ---
 # Source: operator-wandb/templates/parquet.yaml
 apiVersion: v1
@@ -361,15 +372,32 @@ data:
   GORILLA_SESSION_KEY: "###DYNAMIC_FIELD###"
   GORILLA_AUTH_JWK_URL: "aHR0cDovL2NoYXJ0c25hcC1hcHA6ODA4My9hcGkvandrcy5qc29u"
 ---
+# Source: operator-wandb/templates/slack.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: chartsnap-slack-secret
+  annotations:
+    "helm.sh/resource-policy": "keep"
+  labels:
+type: Opaque
+data: {}
+---
 # Source: operator-wandb/templates/smtp.yaml
-# Any time the password is not a map, we need to create this secret manually
 apiVersion: v1
 kind: Secret
 metadata:
   name: "chartsnap-smtp-secret"
+  annotations:
+    helm.sh/resource-policy: keep
   labels:
+type: Opaque
 data:
+  GORILLA_EMAIL_SINK: aHR0cHM6Ly9hcGkud2FuZGIuYWkvZW1haWwvZGlzcGF0Y2g=
+  SMTP_HOST: ""
   SMTP_PASSWORD: ""
+  SMTP_PORT: NTg3
+  SMTP_USER: ""
 ---
 # Source: operator-wandb/charts/mysql/templates/configmap.yaml
 apiVersion: v1
@@ -1237,6 +1265,8 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: chartsnap-ca-certs
+  annotations:
+    "helm.sh/resource-policy": "keep"
   labels:
     helm.sh/chart: '###CHART_VERSION###'
     app.kubernetes.io/name: operator-wandb
@@ -1772,6 +1802,18 @@ data:
   GORILLA_RUN_UPDATE_QUEUE_ADDR: "internal://"
   GORILLA_RUN_UPDATE_SHADOW_QUEUE_OVERFLOW_BUCKET_NAME: "wandb"
   GORILLA_RUN_UPDATE_SHADOW_QUEUE_OVERFLOW_BUCKET_PREFIX: "wandb-overflow"
+---
+# Source: operator-wandb/templates/security.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chartsnap-security-configmap
+  annotations:
+    "helm.sh/resource-policy": "keep"
+  labels:
+data:
+  GORILLA_GLUE_SESSION_LENGTH: 720h
+  GORILLA_SESSION_LENGTH: 720h
 ---
 # Source: operator-wandb/templates/weave-trace.yaml
 apiVersion: v1
@@ -2760,6 +2802,8 @@ spec:
               fieldPath: status.hostIP
         - name: GLOBAL_ADMIN_API_KEY
           value: "local-e6473d304d3487851f5e2501657d3d81f8420874"
+        - name: GORILLA_DISABLE_TELEMETRY
+          value: "true"
         - name: GORILLA_INSECURE_ALLOW_API_KEY_ADMIN_ACCESS
           value: "true"
         securityContext:
@@ -2875,6 +2919,9 @@ spec:
       app.kubernetes.io/instance: chartsnap
   template:
     metadata:
+      annotations:
+        checksum/bucket: "72a7d910d89c4af0d91c0846150a4c7691c8d28422f384f9032cbe349ea3ed8c"
+        checksum/smtp: "1efffd3d43407f653feab94cf1422b812db450fcf3ec9f48f46774a3da899ea5"
       labels:
         helm.sh/chart: '###CHART_VERSION###'
         app.kubernetes.io/name: app
@@ -2910,7 +2957,44 @@ spec:
             name: chartsnap-redis-configmap
         - configMapRef:
             name: chartsnap-oidc-configmap
+        - configMapRef:
+            name: chartsnap-security-configmap
+        - secretRef:
+            name: chartsnap-slack-secret
+        - secretRef:
+            name: "chartsnap-bucket"
         env:
+        - name: SMTP_HOST
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_HOST
+              name: chartsnap-smtp-secret
+        - name: SMTP_PORT
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_PORT
+              name: chartsnap-smtp-secret
+        - name: SMTP_USER
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_USER
+              name: chartsnap-smtp-secret
+        - name: SMTP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_PASSWORD
+              name: chartsnap-smtp-secret
+        - name: GORILLA_EMAIL_FROM_ADDRESS
+          valueFrom:
+            secretKeyRef:
+              key: GORILLA_EMAIL_FROM_ADDRESS
+              name: chartsnap-smtp-secret
+              optional: true
+        - name: GORILLA_EMAIL_SINK
+          valueFrom:
+            secretKeyRef:
+              key: GORILLA_EMAIL_SINK
+              name: chartsnap-smtp-secret
         - name: G_HOST_IP
           valueFrom:
             fieldRef:
@@ -2961,12 +3045,6 @@ spec:
               key: SECRET_KEY
               name: chartsnap-bucket
               optional: true
-        - name: BUCKET
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-        - name: GORILLA_FILE_STORE
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-        - name: GORILLA_RUN_UPDATE_SHADOW_QUEUE_OVERFLOW_BUCKET_STORE
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
         - name: MYSQL_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -3038,19 +3116,18 @@ spec:
               key: GORILLA_STATSIG_KEY
               name: gorilla-statsig
               optional: true
-        - name: SMTP_HOST
-          value: ""
-        - name: SMTP_PORT
-          value: "587"
-        - name: SMTP_USER
-          value: ""
-        - name: SMTP_PASSWORD
+        - name: GORILLA_OIDC_SECRET
           valueFrom:
             secretKeyRef:
-              key: SMTP_PASSWORD
-              name: chartsnap-smtp-secret
-        - name: GORILLA_EMAIL_SINK
-          value: https://api.wandb.ai/email/dispatch
+              key: OIDC_SECRET
+              name: chartsnap-oidc-secret
+              optional: true
+        - name: OIDC_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: OIDC_SECRET
+              name: chartsnap-oidc-secret
+              optional: true
         - name: LICENSE
           valueFrom:
             secretKeyRef:
@@ -3079,6 +3156,8 @@ spec:
               key: GORILLA_COREWEAVE_OBSERVABILITY_API_KEY
               name: gorilla-coreweave-observability
               optional: true
+        - name: GORILLA_DISABLE_TELEMETRY
+          value: "true"
         - name: GORILLA_GLUE_CONTAINER_PORT
           value: "8083"
         - name: GORILLA_GLUE_VIEW_SPEC_UPDATER_EXECUTABLE
@@ -3186,7 +3265,44 @@ spec:
             name: chartsnap-redis-configmap
         - configMapRef:
             name: chartsnap-oidc-configmap
+        - configMapRef:
+            name: chartsnap-security-configmap
+        - secretRef:
+            name: chartsnap-slack-secret
+        - secretRef:
+            name: "chartsnap-bucket"
         env:
+        - name: SMTP_HOST
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_HOST
+              name: chartsnap-smtp-secret
+        - name: SMTP_PORT
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_PORT
+              name: chartsnap-smtp-secret
+        - name: SMTP_USER
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_USER
+              name: chartsnap-smtp-secret
+        - name: SMTP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_PASSWORD
+              name: chartsnap-smtp-secret
+        - name: GORILLA_EMAIL_FROM_ADDRESS
+          valueFrom:
+            secretKeyRef:
+              key: GORILLA_EMAIL_FROM_ADDRESS
+              name: chartsnap-smtp-secret
+              optional: true
+        - name: GORILLA_EMAIL_SINK
+          valueFrom:
+            secretKeyRef:
+              key: GORILLA_EMAIL_SINK
+              name: chartsnap-smtp-secret
         - name: G_HOST_IP
           valueFrom:
             fieldRef:
@@ -3237,12 +3353,6 @@ spec:
               key: SECRET_KEY
               name: chartsnap-bucket
               optional: true
-        - name: BUCKET
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-        - name: GORILLA_FILE_STORE
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-        - name: GORILLA_RUN_UPDATE_SHADOW_QUEUE_OVERFLOW_BUCKET_STORE
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
         - name: MYSQL_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -3314,19 +3424,18 @@ spec:
               key: GORILLA_STATSIG_KEY
               name: gorilla-statsig
               optional: true
-        - name: SMTP_HOST
-          value: ""
-        - name: SMTP_PORT
-          value: "587"
-        - name: SMTP_USER
-          value: ""
-        - name: SMTP_PASSWORD
+        - name: GORILLA_OIDC_SECRET
           valueFrom:
             secretKeyRef:
-              key: SMTP_PASSWORD
-              name: chartsnap-smtp-secret
-        - name: GORILLA_EMAIL_SINK
-          value: https://api.wandb.ai/email/dispatch
+              key: OIDC_SECRET
+              name: chartsnap-oidc-secret
+              optional: true
+        - name: OIDC_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: OIDC_SECRET
+              name: chartsnap-oidc-secret
+              optional: true
         - name: LICENSE
           valueFrom:
             secretKeyRef:
@@ -3355,6 +3464,8 @@ spec:
               key: GORILLA_COREWEAVE_OBSERVABILITY_API_KEY
               name: gorilla-coreweave-observability
               optional: true
+        - name: GORILLA_DISABLE_TELEMETRY
+          value: "true"
         - name: GORILLA_GLUE_CONTAINER_PORT
           value: "8083"
         - name: GORILLA_GLUE_VIEW_SPEC_UPDATER_EXECUTABLE
@@ -3473,6 +3584,8 @@ spec:
         env:
         - name: GLOBAL_ADMIN_API_KEY
           value: "local-e6473d304d3487851f5e2501657d3d81f8420874"
+        - name: GORILLA_DISABLE_TELEMETRY
+          value: "true"
         - name: GORILLA_INSECURE_ALLOW_API_KEY_ADMIN_ACCESS
           value: "true"
         securityContext:
@@ -3592,6 +3705,8 @@ spec:
   template:
     metadata:
       annotations:
+        checksum/bucket: "72a7d910d89c4af0d91c0846150a4c7691c8d28422f384f9032cbe349ea3ed8c"
+        checksum/smtp: "1efffd3d43407f653feab94cf1422b812db450fcf3ec9f48f46774a3da899ea5"
         lumen.wandb.ai/agent: "true"
       labels:
         helm.sh/chart: '###CHART_VERSION###'
@@ -3618,7 +3733,42 @@ spec:
             name: chartsnap-parquet-configmap
         - configMapRef:
             name: chartsnap-redis-configmap
+        - configMapRef:
+            name: chartsnap-security-configmap
+        - secretRef:
+            name: "chartsnap-bucket"
         env:
+        - name: SMTP_HOST
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_HOST
+              name: chartsnap-smtp-secret
+        - name: SMTP_PORT
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_PORT
+              name: chartsnap-smtp-secret
+        - name: SMTP_USER
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_USER
+              name: chartsnap-smtp-secret
+        - name: SMTP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: SMTP_PASSWORD
+              name: chartsnap-smtp-secret
+        - name: GORILLA_EMAIL_FROM_ADDRESS
+          valueFrom:
+            secretKeyRef:
+              key: GORILLA_EMAIL_FROM_ADDRESS
+              name: chartsnap-smtp-secret
+              optional: true
+        - name: GORILLA_EMAIL_SINK
+          valueFrom:
+            secretKeyRef:
+              key: GORILLA_EMAIL_SINK
+              name: chartsnap-smtp-secret
         - name: G_HOST_IP
           valueFrom:
             fieldRef:
@@ -3669,14 +3819,6 @@ spec:
               key: SECRET_KEY
               name: chartsnap-bucket
               optional: true
-        - name: BUCKET
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-        - name: GORILLA_FILE_STORE
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-        - name: GORILLA_RUN_UPDATE_SHADOW_QUEUE_OVERFLOW_BUCKET_STORE
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-        - name: GORILLA_STORAGE_BUCKET
-          value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
         - name: MYSQL_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -3748,19 +3890,6 @@ spec:
               key: GORILLA_STATSIG_KEY
               name: gorilla-statsig
               optional: true
-        - name: SMTP_HOST
-          value: ""
-        - name: SMTP_PORT
-          value: "587"
-        - name: SMTP_USER
-          value: ""
-        - name: SMTP_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              key: SMTP_PASSWORD
-              name: chartsnap-smtp-secret
-        - name: GORILLA_EMAIL_SINK
-          value: https://api.wandb.ai/email/dispatch
         - name: LICENSE
           valueFrom:
             secretKeyRef:
@@ -3781,6 +3910,8 @@ spec:
           value: :16060
         - name: GLOBAL_ADMIN_API_KEY
           value: "local-e6473d304d3487851f5e2501657d3d81f8420874"
+        - name: GORILLA_DISABLE_TELEMETRY
+          value: "true"
         - name: GORILLA_INSECURE_ALLOW_API_KEY_ADMIN_ACCESS
           value: "true"
         securityContext:
@@ -4113,6 +4244,8 @@ spec:
           value: /etc/ssl/certs/ca-certificates.crt
         - name: GLOBAL_ADMIN_API_KEY
           value: "local-e6473d304d3487851f5e2501657d3d81f8420874"
+        - name: GORILLA_DISABLE_TELEMETRY
+          value: "true"
         - name: GORILLA_INSECURE_ALLOW_API_KEY_ADMIN_ACCESS
           value: "true"
         securityContext:
@@ -4176,6 +4309,8 @@ spec:
           value: /etc/ssl/certs/ca-certificates.crt
         - name: GLOBAL_ADMIN_API_KEY
           value: "local-e6473d304d3487851f5e2501657d3d81f8420874"
+        - name: GORILLA_DISABLE_TELEMETRY
+          value: "true"
         - name: GORILLA_INSECURE_ALLOW_API_KEY_ADMIN_ACCESS
           value: "true"
         securityContext:
@@ -4570,7 +4705,42 @@ spec:
                 name: chartsnap-parquet-configmap
             - configMapRef:
                 name: chartsnap-redis-configmap
+            - configMapRef:
+                name: chartsnap-security-configmap
+            - secretRef:
+                name: "chartsnap-bucket"
             env:
+            - name: SMTP_HOST
+              valueFrom:
+                secretKeyRef:
+                  key: SMTP_HOST
+                  name: chartsnap-smtp-secret
+            - name: SMTP_PORT
+              valueFrom:
+                secretKeyRef:
+                  key: SMTP_PORT
+                  name: chartsnap-smtp-secret
+            - name: SMTP_USER
+              valueFrom:
+                secretKeyRef:
+                  key: SMTP_USER
+                  name: chartsnap-smtp-secret
+            - name: SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: SMTP_PASSWORD
+                  name: chartsnap-smtp-secret
+            - name: GORILLA_EMAIL_FROM_ADDRESS
+              valueFrom:
+                secretKeyRef:
+                  key: GORILLA_EMAIL_FROM_ADDRESS
+                  name: chartsnap-smtp-secret
+                  optional: true
+            - name: GORILLA_EMAIL_SINK
+              valueFrom:
+                secretKeyRef:
+                  key: GORILLA_EMAIL_SINK
+                  name: chartsnap-smtp-secret
             - name: G_HOST_IP
               valueFrom:
                 fieldRef:
@@ -4621,14 +4791,6 @@ spec:
                   key: SECRET_KEY
                   name: chartsnap-bucket
                   optional: true
-            - name: BUCKET
-              value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-            - name: GORILLA_FILE_STORE
-              value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-            - name: GORILLA_RUN_UPDATE_SHADOW_QUEUE_OVERFLOW_BUCKET_STORE
-              value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
-            - name: GORILLA_STORAGE_BUCKET
-              value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)
             - name: MYSQL_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -4700,19 +4862,6 @@ spec:
                   key: GORILLA_STATSIG_KEY
                   name: gorilla-statsig
                   optional: true
-            - name: SMTP_HOST
-              value: ""
-            - name: SMTP_PORT
-              value: "587"
-            - name: SMTP_USER
-              value: ""
-            - name: SMTP_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  key: SMTP_PASSWORD
-                  name: chartsnap-smtp-secret
-            - name: GORILLA_EMAIL_SINK
-              value: https://api.wandb.ai/email/dispatch
             - name: LICENSE
               valueFrom:
                 secretKeyRef:
@@ -4733,6 +4882,8 @@ spec:
               value: :16060
             - name: GLOBAL_ADMIN_API_KEY
               value: "local-e6473d304d3487851f5e2501657d3d81f8420874"
+            - name: GORILLA_DISABLE_TELEMETRY
+              value: "true"
             - name: GORILLA_GLUE_EXECUTE
               value: "true"
             - name: GORILLA_GLUE_EXECUTE_TASK_NAME
@@ -5078,7 +5229,35 @@ spec:
               with patch.object(wandb, "Api", VerifyApi):
                   return original_check_run(api)
 
-          with patch.object(verify, "check_run", check_run):
+          # Current local servers reject a repeated sweep parameter set.
+          # verify() requests 10 runs from a 9-point random sweep, so the agent
+          # waits on a heartbeat that never returns a run. One trial still
+          # creates the sweep and executes the agent.
+          original_agent = wandb.agent
+
+          def agent(*args, **kwargs):
+              kwargs["count"] = 1
+              return original_agent(*args, **kwargs)
+
+          # FMB publishes run updates through the pubsub emulator. UseArtifact reads
+          # the run immediately, before that update is visible.
+          original_use_artifact = wandb.sdk.wandb_run.Run.use_artifact
+
+          def use_artifact(run, *args, **kwargs):
+              deadline = time.monotonic() + 30
+              while True:
+                  try:
+                      return original_use_artifact(run, *args, **kwargs)
+                  except Exception as exc:
+                      if "failed to find run" not in str(exc) or time.monotonic() >= deadline:
+                          raise
+                      time.sleep(1)
+
+          with (
+              patch.object(verify, "check_run", check_run),
+              patch.object(wandb, "agent", agent),
+              patch.object(wandb.sdk.wandb_run.Run, "use_artifact", use_artifact),
+          ):
               cli.verify()
 
 
@@ -5123,6 +5302,8 @@ spec:
         env:
         - name: GLOBAL_ADMIN_API_KEY
           value: "local-e6473d304d3487851f5e2501657d3d81f8420874"
+        - name: GORILLA_DISABLE_TELEMETRY
+          value: "true"
         - name: GORILLA_INSECURE_ALLOW_API_KEY_ADMIN_ACCESS
           value: "true"
         securityContext:
@@ -5207,6 +5388,8 @@ spec:
         env:
         - name: GLOBAL_ADMIN_API_KEY
           value: "local-e6473d304d3487851f5e2501657d3d81f8420874"
+        - name: GORILLA_DISABLE_TELEMETRY
+          value: "true"
         - name: GORILLA_INSECURE_ALLOW_API_KEY_ADMIN_ACCESS
           value: "true"
         securityContext:
