@@ -3946,7 +3946,7 @@ agent-pulse:
       type: RuntimeDefault
   # Existing Secret, populated by the installation's secret-delivery owner.
   # DATABASE_URL must select a separate Lens database/user on the MI MySQL server.
-  # CLICKHOUSE_URL is the Trace cluster's HTTP(S) endpoint, not its native port.
+  # ClickHouse uses the same WF_CLICKHOUSE_* settings and Secret references as Trace.
   connectionSecret: ""
   routing:
     apiBaseUrl: ""
@@ -4011,6 +4011,83 @@ agent-pulse:
         port: 4000
         targetPort: 4000
         protocol: TCP
+
+# Same Agent Lens image as Pulse, running the Go tag consumer rather than the API.
+agent-pulse-tag-scoring-worker:
+  # Omit install to follow agent-lens.install; only false is a supported override.
+  image:
+    repository: wandb/agent-pulse
+    tag: ""
+    digest: ""
+  globalOptOut:
+    env: true
+  replicaCount: 1
+  autoscaling:
+    horizontal:
+      enabled: false
+    vertical:
+      enabled: false
+    keda:
+      enabled: false
+  serviceAccount:
+    create: true
+    automount: false
+  automountServiceAccountToken: false
+  role:
+    create: false
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  # Same Lens logical MySQL database as agent-pulse; only DATABASE_URL is required.
+  connectionSecret: ""
+  # Inference is supplied by its owner through the standard env/envFrom contract.
+  # Inference source, endpoint, credentials and Gorilla authentication are wired
+  # by the BYO integration follow-up; satisfy those prerequisites before enabling.
+  env: {}
+  envFrom: {}
+  envTpls:
+    - '{{ include "wandb.agentPulseTagScoringWorkerEnvs" . }}'
+  kafka:
+    # Trace publishes to this fixed topic; broker settings come from the shared Kafka ConfigMap.
+    consumerGroupID: agent-pulse-tag-scoring-worker
+    autoOffsetReset: latest
+  maxConcurrentInferenceRequests: 16
+  terminationGracePeriodSeconds: 30
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  containers:
+    tag-scoring-worker:
+      command: [/usr/local/bin/wandb-entrypoint]
+      args: [/app/bin/tag-scoring-worker]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: temp-dir
+          mountPath: /tmp
+  volumes:
+    - name: temp-dir
+      emptyDir: {}
+  # Starting values for QA, not qualified MI sizing or SaaS replica counts.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  # The worker exposes no HTTP listener. Do not use Pulse API probes or a Service.
+  service:
+    enabled: false
 
 ## MCP Server -- Model Context Protocol server for AI agent access to W&B data.
 ## The server-owned profile contract is the only supported way to select tools,
