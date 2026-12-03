@@ -27,4 +27,5 @@
       name: {{ $secret | quote }}
       key: {{ $key }}
   {{- end }}
+{{ include "wandb.agentLensClickhouseDatabaseEnv" . }}
 {{- end -}}
