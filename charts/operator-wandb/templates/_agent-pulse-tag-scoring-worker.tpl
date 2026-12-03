@@ -4,7 +4,7 @@
     {{- fail "agent-pulse-tag-scoring-worker requires an explicit image.tag or image.digest" -}}
   {{- end -}}
   {{- $secret := required "agent-pulse-tag-scoring-worker.connectionSecret is required" .Values.connectionSecret -}}
-  {{- range $key := list "DATABASE_URL" "CLICKHOUSE_URL" "CLICKHOUSE_USERNAME" "CLICKHOUSE_PASSWORD" }}
+  {{- range $key := list "DATABASE_URL" }}
 - name: {{ $key }}
   valueFrom:
     secretKeyRef:
@@ -32,5 +32,5 @@
   value: {{ .Values.kafka.autoOffsetReset | quote }}
 - name: SERVERLESS_INFERENCE_MAX_CONCURRENT_REQUESTS
   value: {{ .Values.maxConcurrentInferenceRequests | quote }}
-{{ include "wandb.agentLensClickhouseDatabaseEnv" . }}
+{{ include "wandb.weaveTraceClickhouseEnvs" . }}
 {{- end -}}
