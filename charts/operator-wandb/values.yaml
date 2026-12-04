@@ -10,6 +10,12 @@
 
 # The global properties are used to configure multiple charts at once.
 global:
+  turnSearch:
+    enabled: false
+    kafkaSasl: false
+    projectionSecret:
+      name: ""
+      key: WEAVE_TURN_SEARCH_PROJECTION_SECRET
   # Optional security settings for wandb-base workloads and W&B Helm test Pods.
   # Dependency charts use their own security settings.
   workloadSecurityProfile:
@@ -3914,6 +3920,61 @@ weave:
 agent-lens:
   install: false
 
+agent-pulse-search-worker:
+  image:
+    repository: wandb/agent-pulse
+    tag: ""
+    digest: ""
+  globalOptOut:
+    env: true
+  replicaCount: 1
+  service:
+    enabled: false
+  serviceAccount:
+    create: false
+    automount: false
+  automountServiceAccountToken: false
+  role:
+    create: false
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  env:
+    KAFKA_TOPIC: weave.turn_search
+    KAFKA_CONSUMER_GROUP_ID: agent-lens-turn-search
+    KAFKA_AUTO_OFFSET_RESET: earliest
+  envTpls:
+    - '{{ include "wandb.weaveTraceClickhouseEnvs" . }}'
+    - '{{ include "wandb.turnSearchProjectionSecret" . }}'
+    - '{{ include "wandb.turnSearchKafkaAuth" . }}'
+  envFrom:
+    "{{ .Release.Name }}-turn-search-config": configMapRef
+  containers:
+    turn-search-worker:
+      command: [/usr/local/bin/wandb-entrypoint]
+      args: [/app/bin/turn-search-worker]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: temp-dir
+          mountPath: /tmp
+  volumes:
+    - name: temp-dir
+      emptyDir: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
 agent-pulse:
   # Omit install to follow agent-lens.install; only false is a supported override.
   # Supply the approved service release. Pulse is released separately from Gorilla.
@@ -4205,6 +4266,9 @@ weave-trace:
           mountPath: /tmp/
   containers:
     weave-trace:
+      envTpls:
+        - '{{ include "wandb.turnSearchProjectionSecret" . }}'
+        - '{{ include "wandb.turnSearchKafkaAuth" . }}'
       args:
         - "uvicorn"
         - "src.trace_server:app"

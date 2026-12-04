@@ -45,3 +45,40 @@ for enabled in ("true", "false"):
     assert "must be false" in result.stderr, result.stderr
 
 print("Agent Lens master switch, Pulse opt-out and opt-in rejection passed")
+
+connection = (
+    "agent-lens.install=true",
+    "agent-pulse.image.tag=test-release",
+    "agent-pulse.connectionSecret=lens-connections",
+    "weave-trace.install=true",
+    "global.kafka.brokerHost=private-broker",
+)
+worker_source = "# Source: operator-wandb/charts/agent-pulse-search-worker/"
+disabled = render(*connection)
+assert disabled.returncode == 0, disabled.stderr
+assert worker_source not in disabled.stdout
+assert "WEAVE_TURN_SEARCH_PROJECTION_SECRET" not in disabled.stdout
+
+enabled = render(
+    *connection,
+    "global.turnSearch.enabled=true",
+    "global.turnSearch.projectionSecret.name=projection-key",
+    "agent-pulse-search-worker.image.tag=test-release",
+    "global.turnSearch.kafkaSasl=true",
+    "global.kafka.user=search",
+    "global.kafka.passwordSecret.name=broker-auth",
+)
+assert enabled.returncode == 0, enabled.stderr
+docs = enabled.stdout.split("\n---")
+worker, = (doc for doc in docs if worker_source + "templates/deployment.yaml" in doc)
+trace, = (doc for doc in docs if "/charts/weave-trace/templates/deployment.yaml" in doc)
+assert worker_source + "templates/service.yaml" not in enabled.stdout
+assert "/app/bin/turn-search-worker" in worker
+assert 'WEAVE_ENABLE_TURN_SEARCH: "true"' in enabled.stdout
+assert "customer-a-weave-trace:8722/traces" in enabled.stdout
+for doc in (worker, trace):
+    assert "WEAVE_TURN_SEARCH_PROJECTION_SECRET" in doc
+    assert "projection-key" in doc
+    assert "broker-auth" in doc
+    assert "KAFKA_CLIENT_USER" in doc
+print("Turn search worker and private Trace projection configuration passed")

@@ -31,6 +31,8 @@ The W&B Operator Helm chart is made up of multiple subcharts and components, eac
 
 ## Agent Lens metric-threshold alert worker
 
+For keyword indexing of finished turns, see [Agent Lens turn search worker](#agent-lens-turn-search-worker).
+
 `weave-trace-alert-worker.install` defaults to `false`. Enable it alongside
 `weave-trace.install` to run `python -m src.workers.alert_worker.alert_worker`
 in a separate deployment using the `wandb/weave-trace` image. Set the worker's
@@ -837,3 +839,26 @@ validation rather than treating the initial baseline as a capacity guarantee.
 `APP_ENV=production` is temporarily retained for image-only rollbacks to binaries
 predating wandb/agent-lens#1449. New binaries ignore it. Remove this compatibility
 setting after those images are no longer rollback targets.
+
+## Agent Lens turn search worker
+
+Set `global.turnSearch.enabled` to `true` on an installation with Pulse, the
+bundled Trace service, and Kafka or Bufstream. Select an approved worker image
+using `agent-pulse-search-worker.image.tag` or `.digest`. The release must
+contain `/app/bin/turn-search-worker` and the customer CA entrypoint. Deploy a
+Trace release with the turn search migration, event publisher, and private chat
+projection endpoint before enabling the worker.
+
+Provision a dedicated random projection credential of at least 32 bytes in an
+existing Secret. Set `global.turnSearch.projectionSecret.name` and, when needed,
+`global.turnSearch.projectionSecret.key`. Only the Trace API and search worker
+containers need this key. The worker uses the private Trace Service and the
+same ClickHouse database configuration as Trace. Provision `weave.turn_search`
+for the Trace producer and worker consumer group. Give the worker write access
+to `weave.turn_search.quarantine` for malformed events. For a
+SASL/PLAIN broker set `global.turnSearch.kafkaSasl: true` and configure the
+existing `global.kafka` username and password Secret.
+
+Indexing runs in the background. The Lens API checks the turn-search gate and
+the caller's project access before returning any results. Disable the worker
+to pause indexing while retaining the Kafka offsets and stored turns.
