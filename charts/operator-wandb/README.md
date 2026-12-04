@@ -862,3 +862,8 @@ existing `global.kafka` username and password Secret.
 Indexing runs in the background. The Lens API checks the turn-search gate and
 the caller's project access before returning any results. Disable the worker
 to pause indexing while retaining the Kafka offsets and stored turns.
+
+With the Pulse Service installed, the chart routes the exact customer path
+`/api/agents/turns/search` to Pulse. This applies to chart-managed Kubernetes
+Ingress, Traefik, and nginx. If you manage the gateway separately, route this
+path to the Pulse Service's HTTP port and preserve the path and credentials.

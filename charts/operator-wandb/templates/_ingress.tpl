@@ -201,6 +201,17 @@ true
         number: 8081
     {{- end }}
   {{- end }}
+  {{- with index .Subcharts "agent-pulse" }}
+    {{- if .Values.service.enabled }}
+- pathType: Exact
+  path: /api/agents/turns/search
+  backend:
+    service:
+      name: {{ include "wandb.agentPulseServiceName" $ }}
+      port:
+        number: {{ include "wandb.agentPulseServicePort" $ }}
+    {{- end }}
+  {{- end }}
   {{- if index .Values "mcp-server" "install" }}
 - pathType: Prefix
   path: /mcp

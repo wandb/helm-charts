@@ -28,3 +28,18 @@
       key: {{ $key }}
   {{- end }}
 {{- end -}}
+
+{{/* Resolve the service using the same subchart context as wandb-base. */}}
+{{- define "wandb.agentPulseServiceName" -}}
+  {{- $pulse := index .Subcharts "agent-pulse" -}}
+  {{- $name := default (include "wandb-base.fullname" $pulse) $pulse.Values.service.name -}}
+  {{- tpl $name $pulse | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "wandb.agentPulseServicePort" -}}
+  {{- $port := "" -}}
+  {{- range (index .Subcharts "agent-pulse").Values.service.ports -}}
+    {{- if eq .name "http" -}}{{- $port = .port -}}{{- end -}}
+  {{- end -}}
+  {{- required "Agent Pulse search routing requires a Service port named http" $port -}}
+{{- end -}}
