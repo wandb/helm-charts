@@ -82,3 +82,39 @@ for doc in (worker, trace):
     assert "broker-auth" in doc
     assert "KAFKA_CLIENT_USER" in doc
 print("Turn search worker and private Trace projection configuration passed")
+
+route = "/api/agents/turns/search"
+assert route not in render().stdout
+routed = render(
+    *connection,
+    "global.traefikIngress=true",
+    "global.ipAllowList.enabled=true",
+    "global.ipAllowList.userCIDRs[0]=192.0.2.0/24",
+    "agent-pulse.service.name=custom-pulse",
+    "agent-pulse.service.ports[0].name=http",
+    "agent-pulse.service.ports[0].port=4010",
+    "agent-pulse.service.ports[0].targetPort=4000",
+)
+assert routed.returncode == 0, routed.stderr
+for doc in routed.stdout.split("\n---"):
+    if "kind: Ingress\n" in doc and route in doc:
+        assert "pathType: Exact" in doc
+        target = doc.split(route, 1)[1].split("pathType:", 1)[0]
+        assert "name: custom-pulse" in target and "number: 4010" in target
+assert routed.stdout.count("path: " + route + "\n") >= 2
+assert "location = " + route + " {" in routed.stdout
+assert "proxy_pass http://custom-pulse:4010;" in routed.stdout
+print("Customer turn search route uses the Pulse HTTP Service in Ingress and nginx")
+
+search_only = render(
+    "agent-lens.install=true",
+    "agent-pulse.image.tag=test-release",
+    "agent-pulse.searchOnly=true",
+    "weave-trace.install=true",
+    "global.clickhouse.database=trace_custom",
+)
+assert search_only.returncode == 0, search_only.stderr
+pulse, = (doc for doc in search_only.stdout.split("\n---") if SOURCE + "templates/deployment.yaml" in doc)
+assert "AGENT_LENS_SEARCH_ONLY" in pulse and "WF_CLICKHOUSE_DATABASE" in pulse
+assert "trace_custom" in pulse and "DATABASE_URL" not in pulse
+print("Search-only Pulse uses the Trace database without a Lens connection Secret")

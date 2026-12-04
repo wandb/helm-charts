@@ -201,7 +201,7 @@ tests:
           content:
             name: WANDB_CLIENT_BASE_URL
             value: https://api.customer.example/custom-api
-  - it: keeps the Pulse Service internal on GCP
+  - it: configures GKE ingress health checks for the Pulse ClusterIP
     template: charts/agent-pulse/templates/service.yaml
     set:
       agent-lens.install: true
@@ -210,16 +210,31 @@ tests:
       global.cloudProvider: gcp
     asserts:
       - hasDocuments:
-          count: 1
+          count: 2
+      - isKind:
+          of: BackendConfig
+        documentIndex: 0
+      - equal:
+          path: spec.healthCheck
+          value:
+            requestPath: /health
+            port: 4000
+        documentIndex: 0
       - isKind:
           of: Service
+        documentIndex: 1
       - equal:
           path: spec.type
           value: ClusterIP
-      - notExists:
+        documentIndex: 1
+      - equal:
           path: metadata.annotations["cloud.google.com/neg"]
-      - notExists:
+          value: '{"ingress": true}'
+        documentIndex: 1
+      - equal:
           path: metadata.annotations["cloud.google.com/backend-config"]
+          value: '{"default": "customer-a-agent-pulse-backend-config"}'
+        documentIndex: 1
   - it: injects a service-owned Secret through envFrom
     template: charts/agent-pulse/templates/deployment.yaml
     set:
