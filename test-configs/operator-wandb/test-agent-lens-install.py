@@ -105,3 +105,16 @@ assert routed.stdout.count("path: " + route + "\n") >= 2
 assert "location = " + route + " {" in routed.stdout
 assert "proxy_pass http://custom-pulse:4010;" in routed.stdout
 print("Customer turn search route uses the Pulse HTTP Service in Ingress and nginx")
+
+search_only = render(
+    "agent-lens.install=true",
+    "agent-pulse.image.tag=test-release",
+    "agent-pulse.searchOnly=true",
+    "weave-trace.install=true",
+    "global.clickhouse.database=trace_custom",
+)
+assert search_only.returncode == 0, search_only.stderr
+pulse, = (doc for doc in search_only.stdout.split("\n---") if SOURCE + "templates/deployment.yaml" in doc)
+assert "AGENT_LENS_SEARCH_ONLY" in pulse and "WF_CLICKHOUSE_DATABASE" in pulse
+assert "trace_custom" in pulse and "DATABASE_URL" not in pulse
+print("Search-only Pulse uses the Trace database without a Lens connection Secret")

@@ -818,7 +818,7 @@ runs the approved image's CA entrypoint with writable `/tmp` as UID 65534.
 `/health` is the existing process probe; deployment validation must separately
 check database, Gorilla and Trace connectivity.
 
-Pulse requires inference settings at startup, and this chart supplies none.
+Full Pulse requires inference settings at startup, and this chart supplies none.
 Provide them through `agent-pulse.env` or `agent-pulse.envFrom` before enabling
 Pulse. This chart runs no Pulse database migrations; prepare its schema before
 enablement.
@@ -867,3 +867,9 @@ With the Pulse Service installed, the chart routes the exact customer path
 `/api/agents/turns/search` to Pulse. This applies to chart-managed Kubernetes
 Ingress, Traefik, and nginx. If you manage the gateway separately, route this
 path to the Pulse Service's HTTP port and preserve the path and credentials.
+
+For a keyword-only installation, select a Pulse image with search-only support
+and set `agent-pulse.searchOnly: true`. This starts the health and search
+endpoints using the installation's Gorilla, Trace and Trace ClickHouse settings.
+This mode needs neither a Lens MySQL database nor inference credentials. Keep
+the default full server on installations that use other Pulse endpoints.
