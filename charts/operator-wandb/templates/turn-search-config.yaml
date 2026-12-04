@@ -1,0 +1,26 @@
+{{- if .Values.global.turnSearch.enabled -}}
+  {{- if not (hasKey .Subcharts "agent-pulse") -}}
+    {{- fail "turn search requires the Agent Pulse service" -}}
+  {{- end -}}
+  {{- $trace := index .Values "weave-trace" -}}
+  {{- if not (and $trace.install $trace.service.enabled) -}}
+    {{- fail "turn search requires the bundled Weave Trace service for private projections" -}}
+  {{- end -}}
+  {{- if not (or .Values.kafka.install .Values.bufstream.install .Values.global.kafka.brokerHost) -}}
+    {{- fail "turn search requires a Kafka or Bufstream broker" -}}
+  {{- end -}}
+  {{- $image := index .Values "agent-pulse-search-worker" "image" -}}
+  {{- if and (empty $image.tag) (empty $image.digest) -}}
+    {{- fail "agent-pulse-search-worker requires an explicit image.tag or image.digest" -}}
+  {{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-turn-search-config
+  labels:
+    {{- include "wandb.commonLabels" . | nindent 4 }}
+data:
+  WEAVE_TURN_SEARCH_PROJECTION_URL: {{ printf "http://%s-weave-trace:8722/traces" .Release.Name | quote }}
+  KAFKA_BROKER_HOST: {{ include "wandb.kafka.brokerHost" . | quote }}
+  KAFKA_BROKER_PORT: {{ include "wandb.kafka.brokerPort" . | quote }}
+{{- end }}
