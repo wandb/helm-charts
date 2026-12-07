@@ -3,14 +3,7 @@
   {{- if and (empty .Values.image.tag) (empty .Values.image.digest) -}}
     {{- fail "agent-pulse-tag-scoring-worker requires an explicit image.tag or image.digest" -}}
   {{- end -}}
-  {{- $secret := required "agent-pulse-tag-scoring-worker.connectionSecret is required" .Values.connectionSecret -}}
-  {{- range $key := list "DATABASE_URL" }}
-- name: {{ $key }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ $secret | quote }}
-      key: {{ $key }}
-  {{- end }}
+{{ include "wandb.agentLensMySQLEnvs" . }}
   {{- range $key := list "KAFKA_BROKER_HOST" "KAFKA_BROKER_PORT" "KAFKA_CLIENT_USER" }}
 - name: {{ $key }}
   valueFrom:

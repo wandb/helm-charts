@@ -789,15 +789,27 @@ Neither workload exposes an ingress, creates databases/users, or changes the exi
 
 Before enabling it, supply an approved Agent Lens image tag/digest containing
 the [upstream base-path fix](https://github.com/wandb/agent-lens/pull/1495)
-and `agent-pulse.connectionSecret`. The fix is required for Trace endpoints
-served under `/traces`, including the bundled Trace service. The existing Kubernetes Secret must contain
-`DATABASE_URL` for Lens MySQL. ClickHouse reuses the complete `WF_CLICKHOUSE_*`
-configuration selected for Trace, including existing Secret/ConfigMap references;
-no separate Lens ClickHouse Secret or ConfigMap is created.
-Use a separate Lens database and user on the installation's MySQL server;
-use the same Trace ClickHouse cluster, with its HTTP(S) endpoint. Provision the
-database/user and deliver credentials before enabling Pulse. For MySQL TLS, the
-URL must enable verification (`tls=true`); CA mounts do not turn TLS on.
+and the [shared MySQL environment loader](https://github.com/wandb/agent-lens/pull/1586). The base-path fix is required for Trace
+endpoints served under `/traces`, including the bundled Trace service.
+
+All Lens services reuse Gorilla's MySQL host, port, user, password and CA references
+by default. `global.mysql.agentLens.database` selects their shared logical database
+(default `agent_lens`). Provision this database and grant the existing MySQL user
+access before enabling Lens; the chart does not create it or change migration ownership.
+Custom MySQL CAs use the existing mounts and verified TLS. Otherwise the loader
+uses `tls=preferred`, matching Gorilla's password-based connection configuration.
+RDS IAM token authentication is not supported by Lens: installations using it must
+provide a password-based override.
+
+For a separate MySQL connection, set `global.mysql.agentLens.connectionSecret` to
+an existing Secret containing a complete `DATABASE_URL` with URL-encoded credentials. This override
+applies to every Lens service and replaces the inherited connection entirely.
+For verified TLS, use `tls=true`; a CA mount alone does not enable TLS.
+Per-service `connectionSecret` settings have moved to this umbrella setting.
+
+ClickHouse reuses the complete `WF_CLICKHOUSE_*` configuration selected for Trace,
+including existing Secret/ConfigMap references; no separate Lens ClickHouse Secret
+or ConfigMap is created.
 The selected image must support Trace's `WF_CLICKHOUSE_HOST/PORT/USER/PASS/DATABASE`
 connection contract. The Go app enables HTTPS on port 8443, matching Trace; other
 ports use HTTP. The chart must not be used with an older image that only accepts
@@ -854,8 +866,8 @@ set the opt-out before upgrading if its prerequisites are not ready.
 
 The worker uses the same `wandb/agent-pulse` image as the API, with
 `/usr/local/bin/wandb-entrypoint /app/bin/tag-scoring-worker`. Set its own approved
-`image.tag` or `image.digest` explicitly, and `connectionSecret` to the same
-installation-owned Lens connection Secret described above. The two image pins
+`image.tag` or `image.digest` explicitly. MySQL uses the same
+`global.mysql.agentLens` configuration as Pulse. The two image pins
 must select compatible application releases. Mounted customer CAs, a writable
 `/tmp`, non-root execution, and the existing Secret reloader pattern are retained.
 There is no HTTP listener, Service, ingress or HTTP probe. Schema preparation is

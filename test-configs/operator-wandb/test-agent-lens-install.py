@@ -30,11 +30,10 @@ for settings in (
 result = render(
     "agent-lens.install=true",
     "agent-pulse.image.tag=test-release",
-    "agent-pulse.connectionSecret=lens-connections",
+    "global.mysql.agentLens.connectionSecret=lens-connections",
     "weave-trace.install=true",
     "global.kafka.brokerHost=kafka.example",
     "agent-pulse-tag-scoring-worker.image.tag=test-release",
-    "agent-pulse-tag-scoring-worker.connectionSecret=lens-connections",
     "agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL=https://inference.example/v1",
 )
 assert result.returncode == 0, result.stderr
@@ -49,11 +48,10 @@ for excluded, retained in ((0, 1), (1, 0)):
         "agent-lens.install=true",
         f"{('agent-pulse', 'agent-pulse-tag-scoring-worker')[excluded]}.install=false",
         "agent-pulse.image.tag=test-release",
-        "agent-pulse.connectionSecret=lens-connections",
+        "global.mysql.agentLens.connectionSecret=lens-connections",
         "weave-trace.install=true",
         "global.kafka.brokerHost=kafka.example",
         "agent-pulse-tag-scoring-worker.image.tag=test-release",
-        "agent-pulse-tag-scoring-worker.connectionSecret=lens-connections",
         "agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL=https://inference.example/v1",
     )
     assert opted_out.returncode == 0, opted_out.stderr
