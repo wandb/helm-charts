@@ -302,6 +302,7 @@ small
   "MCP_OTEL_ENABLED"
   "MCP_LOG_FORMAT"
   "DD_SERVICE"
+  "DD_SERVICE_MAPPING"
   "DD_ENV"
   "DD_VERSION"
   "DD_AGENT_HOST"
@@ -411,6 +412,8 @@ Resolves:
   value: "true"
 - name: DD_SERVICE
   value: {{ include "wandb.mcpDDService" . | quote }}
+- name: DD_SERVICE_MAPPING
+  value: {{ printf "requests:%s" (include "wandb.mcpDDService" .) | quote }}
 - name: DD_ENV
   value: {{ include "wandb.mcpDDEnv" . | quote }}
 - name: DD_VERSION
