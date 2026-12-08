@@ -133,3 +133,21 @@ pubsub:/{{ .Values.global.pubSub.project }}/{{ .Values.global.pubSub.filestreamT
 {{ include "wandb.mysql" . }}
   {{- end -}}
 {{- end -}}
+
+{{/* Scope plaintext auth selection to this consumer; preserve existing Kafka helpers. */}}
+{{- define "wandb.kafka.tagScoringUser" -}}
+  {{- $bundled := eq (include "wandb.kafka.isBundledHost" (dict "root" . "host" (include "wandb.kafka.brokerHost" . | trim) "port" (include "wandb.kafka.brokerPort" . | trim))) "true" -}}
+  {{- $protocol := upper (dig "listeners" "client" "protocol" "PLAINTEXT" .Values.kafka) -}}
+  {{- if not (and $bundled (eq $protocol "PLAINTEXT")) -}}
+{{ include "wandb.kafka.user" . }}
+  {{- end -}}
+{{- end -}}
+
+{{/* Recognize the bundled service's standard Kubernetes DNS spellings. References remain opaque. */}}
+{{- define "wandb.kafka.isBundledHost" -}}
+  {{- $name := printf "%s-kafka" .root.Release.Name -}}
+  {{- $namespaced := printf "%s.%s" $name .root.Release.Namespace -}}
+  {{- $aliases := list $name $namespaced (printf "%s.svc" $namespaced) (printf "%s.svc.cluster.local" $namespaced) -}}
+  {{- $clientPort := dig "service" "ports" "client" 9092 .root.Values.kafka -}}
+{{ and .root.Values.kafka.install (has (trimSuffix "." .host) $aliases) (eq (toString .port) (toString $clientPort)) }}
+{{- end -}}
