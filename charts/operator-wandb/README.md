@@ -949,15 +949,17 @@ supported tenant-isolation setup: using a different consumer group alone does
 not isolate customer data. Provision a broker/topic boundary per installation;
 the default group is intended for that isolated-broker topology.
 
-For the tagging worker, the bundled listener's protocol controls whether its SASL
-username is exposed: `SASL_PLAINTEXT` uses the shared identity; `PLAINTEXT` leaves
-it empty. A referenced password is unused when the worker username is empty. TLS/SCRAM are not enabled
-by this application change. The chart rejects unsupported bundled TLS listeners only while the worker
-inherits that bundled endpoint; explicit worker broker overrides are allowed.
-Protocol matching is case-insensitive. For multi-user Kafka Secrets, the worker
-requires an explicit password reference to a single user's password key through
-its env.KAFKA_CLIENT_PASSWORD setting; do not pass the comma-separated
-client-passwords list as one password. That key may live in the existing Secret.
+For the tagging worker, the selected bundled client/external listener's protocol
+controls its default SASL username: `SASL_PLAINTEXT` uses the shared identity;
+`PLAINTEXT` leaves it empty. Hostname and port overrides select the listener too.
+A referenced password is unused when the username is empty. TLS/SCRAM are not
+enabled by this application change. The chart rejects unsupported protocols for
+known bundled endpoints; distinct external endpoints remain configurable.
+Protocol matching is case-insensitive. For multi-user Kafka, do not pass the
+broker Secret's comma-separated `client-passwords` list as one password. Supply
+a single-user password key through the shared application Secret or
+`env.KAFKA_CLIENT_PASSWORD`. A separate application Secret may use the same key
+name; validation identifies the broker list by both Secret name and key.
 Existing consumers keep their original shared credential behavior. The new
 worker-specific ConfigMap key disables SASL for a bundled plaintext listener
 without changing Gorilla's username/password. For external authenticated brokers

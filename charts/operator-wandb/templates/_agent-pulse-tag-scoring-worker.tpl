@@ -53,3 +53,15 @@
   {{- end -}}
 {{ toYaml $resolved }}
 {{- end -}}
+
+{{/* Apply the same explicit host/port overrides in validation and default SASL selection. */}}
+{{- define "wandb.agentLensWorkerKafkaEndpoint" -}}
+  {{- $endpoint := dict "host" (include "wandb.kafka.brokerHost" .root | trim) "port" (include "wandb.kafka.brokerPort" .root | trim) -}}
+  {{- range $name, $field := dict "KAFKA_BROKER_HOST" "host" "KAFKA_BROKER_PORT" "port" -}}
+    {{- if hasKey $.env $name -}}
+      {{- $value := get $.env $name -}}
+      {{- $_ := set $endpoint $field (default "" $value.value) -}}
+    {{- end -}}
+  {{- end -}}
+{{ toYaml $endpoint }}
+{{- end -}}

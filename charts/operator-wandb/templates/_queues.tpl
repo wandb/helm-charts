@@ -134,20 +134,30 @@ pubsub:/{{ .Values.global.pubSub.project }}/{{ .Values.global.pubSub.filestreamT
   {{- end -}}
 {{- end -}}
 
-{{/* Scope plaintext auth selection to this consumer; preserve existing Kafka helpers. */}}
+{{/* Scope default SASL identity to the worker's selected listener. */}}
 {{- define "wandb.kafka.tagScoringUser" -}}
-  {{- $bundled := eq (include "wandb.kafka.isBundledHost" (dict "root" . "host" (include "wandb.kafka.brokerHost" . | trim) "port" (include "wandb.kafka.brokerPort" . | trim))) "true" -}}
-  {{- $protocol := upper (dig "listeners" "client" "protocol" "PLAINTEXT" .Values.kafka) -}}
-  {{- if not (and $bundled (eq $protocol "PLAINTEXT")) -}}
+  {{- $workerEnv := include "wandb.agentLensExplicitContainerEnv" (dict "root" (index .Subcharts "agent-pulse-tag-scoring-worker") "container" "tag-scoring-worker") | fromYaml -}}
+  {{- $endpoint := include "wandb.agentLensWorkerKafkaEndpoint" (dict "root" . "env" $workerEnv) | fromYaml -}}
+  {{- $protocol := include "wandb.kafka.bundledListenerProtocol" (dict "root" . "host" $endpoint.host "port" $endpoint.port) -}}
+  {{- if ne $protocol "PLAINTEXT" -}}
 {{ include "wandb.kafka.user" . }}
   {{- end -}}
 {{- end -}}
 
-{{/* Recognize the bundled service's standard Kubernetes DNS spellings. References remain opaque. */}}
-{{- define "wandb.kafka.isBundledHost" -}}
-  {{- $name := printf "%s-kafka" .root.Release.Name -}}
-  {{- $namespaced := printf "%s.%s" $name .root.Release.Namespace -}}
-  {{- $aliases := list $name $namespaced (printf "%s.svc" $namespaced) (printf "%s.svc.cluster.local" $namespaced) -}}
-  {{- $clientPort := dig "service" "ports" "client" 9092 .root.Values.kafka -}}
-{{ and .root.Values.kafka.install (has (trimSuffix "." .host) $aliases) (eq (toString .port) (toString $clientPort)) }}
+{{/* Resolve the standard bundled Service listeners; runtime references remain opaque. */}}
+{{- define "wandb.kafka.bundledListenerProtocol" -}}
+  {{- if .root.Values.kafka.install -}}
+    {{- $kafka := index .root.Subcharts "kafka" -}}
+    {{- $name := include "common.names.fullname" $kafka -}}
+    {{- $namespace := include "common.names.namespace" $kafka -}}
+    {{- $namespaced := printf "%s.%s" $name $namespace -}}
+    {{- $aliases := list $name $namespaced (printf "%s.svc" $namespaced) (printf "%s.svc.cluster.local" $namespaced) -}}
+    {{- if has (trimSuffix "." .host) $aliases -}}
+      {{- if eq (toString .port) (toString $kafka.Values.service.ports.client) -}}
+{{ upper $kafka.Values.listeners.client.protocol }}
+      {{- else if and $kafka.Values.externalAccess.enabled (eq (toString .port) (toString $kafka.Values.service.ports.external)) -}}
+{{ upper $kafka.Values.listeners.external.protocol }}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
