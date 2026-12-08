@@ -151,7 +151,7 @@ pubsub:/{{ .Values.global.pubSub.project }}/{{ .Values.global.pubSub.filestreamT
     {{- $name := include "common.names.fullname" $kafka -}}
     {{- $namespace := include "common.names.namespace" $kafka -}}
     {{- $namespaced := printf "%s.%s" $name $namespace -}}
-    {{- $aliases := list $name $namespaced (printf "%s.svc" $namespaced) (printf "%s.svc.cluster.local" $namespaced) -}}
+    {{- $aliases := list $name $namespaced (printf "%s.svc" $namespaced) (printf "%s.svc.%s" $namespaced $kafka.Values.clusterDomain) -}}
     {{- if has (trimSuffix "." .host) $aliases -}}
       {{- if eq (toString .port) (toString $kafka.Values.service.ports.client) -}}
 {{ upper $kafka.Values.listeners.client.protocol }}
