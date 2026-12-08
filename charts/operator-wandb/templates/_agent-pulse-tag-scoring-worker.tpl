@@ -32,3 +32,17 @@
   value: {{ .Values.maxConcurrentInferenceRequests | quote }}
 {{ include "wandb.weaveTraceClickhouseEnvs" . }}
 {{- end -}}
+
+{{/* Match wandb-base.containers explicit env precedence for broker/auth validation. */}}
+{{- define "wandb.agentLensExplicitContainerEnv" -}}
+  {{- $root := .root -}}
+  {{- $values := $root.Values -}}
+  {{- $optOut := dig "env" false (default dict $values.globalOptOut) -}}
+  {{- if kindIs "string" $optOut -}}
+    {{- $optOut = eq (tpl $optOut $root | trim | lower) "true" -}}
+  {{- end -}}
+  {{- $globalEnv := ternary dict (default dict $values.global.env) $optOut -}}
+  {{- $globalExtraEnv := ternary dict (default dict $values.global.extraEnv) $optOut -}}
+  {{- $containerEnv := default dict (dig .container "env" dict $values.containers) -}}
+{{ merge (deepCopy $containerEnv) (default dict $values.env) (default dict $values.extraEnv) $globalEnv $globalExtraEnv | toYaml }}
+{{- end -}}
