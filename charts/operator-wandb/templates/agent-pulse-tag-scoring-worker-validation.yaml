@@ -18,7 +18,12 @@
   {{- if hasKey $workerEnv "KAFKA_BROKER_HOST" -}}
     {{- $brokerHost = default "" $workerHost.value -}}
   {{- end -}}
-  {{- $bundledKafka := eq (include "wandb.kafka.isBundledHost" (dict "root" . "host" $brokerHost)) "true" -}}
+  {{- $brokerPort := include "wandb.kafka.brokerPort" . | trim -}}
+  {{- if hasKey $workerEnv "KAFKA_BROKER_PORT" -}}
+    {{- $port := get $workerEnv "KAFKA_BROKER_PORT" -}}
+    {{- $brokerPort = default "" $port.value -}}
+  {{- end -}}
+  {{- $bundledKafka := eq (include "wandb.kafka.isBundledHost" (dict "root" . "host" $brokerHost "port" $brokerPort)) "true" -}}
   {{- $protocol := upper (dig "listeners" "client" "protocol" "PLAINTEXT" .Values.kafka) -}}
   {{- if and $bundledKafka (not (has $protocol (list "PLAINTEXT" "SASL_PLAINTEXT"))) -}}
     {{- fail "agent-pulse-tag-scoring-worker supports bundled Kafka PLAINTEXT or SASL_PLAINTEXT listeners only" -}}

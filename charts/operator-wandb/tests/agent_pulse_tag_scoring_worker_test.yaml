@@ -916,3 +916,20 @@ tests:
           content:
             name: KAFKA_BROKER_HOST
             value: sizing-broker
+  - it: allows an explicit alternate listener port on the bundled service
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.listeners.client.protocol: SASL_SSL
+      kafka.externalAccess.enabled: true
+      kafka.listeners.external.protocol: PLAINTEXT
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.KAFKA_BROKER_HOST: '{{ .Release.Name }}-kafka'
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.KAFKA_BROKER_PORT: "9095"
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.KAFKA_CLIENT_USER: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_PORT
+            value: "9095"
