@@ -5,6 +5,11 @@
   {{- end }}
 {{- end -}}
 
+{{- define "wandb.weaveDDServiceEnv" -}}
+- name: DD_SERVICE
+  value: {{ . | quote }}
+{{- end -}}
+
 {{- define "wandb.extraEnvFrom" -}}
   {{- $global := deepCopy (get .root.Values.global "extraEnvFrom" | default (dict)) -}}
   {{- $values := deepCopy (get .root.Values "extraEnvFrom" | default (dict)) -}}

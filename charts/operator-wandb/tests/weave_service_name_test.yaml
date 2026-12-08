@@ -1,0 +1,64 @@
+suite: Weave telemetry service names
+templates:
+  - charts/weave-trace/templates/deployment.yaml
+  - charts/weave-trace-worker/templates/deployment.yaml
+  - charts/weave-evaluate-model-worker/templates/deployment.yaml
+  - charts/weave-trace-agent-scoring-worker/templates/deployment.yaml
+  - charts/weave-trace-alert-worker/templates/deployment.yaml
+release:
+  name: wandb
+set:
+  weave-trace.install: true
+  global.kafka.brokerHost: kafka.example.com
+tests:
+  - it: names weave-trace independently of the release
+    template: charts/weave-trace/templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE, value: weave-trace}
+  - it: names weave-trace-worker independently of the release
+    template: charts/weave-trace-worker/templates/deployment.yaml
+    set:
+      weave-trace-worker.install: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE, value: weave-worker}
+  - it: names weave-evaluate-model-worker independently of the release
+    template: charts/weave-evaluate-model-worker/templates/deployment.yaml
+    set:
+      weave-evaluate-model-worker.install: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE, value: weave-evaluate-model-worker}
+  - it: names weave-trace-agent-scoring-worker independently of the release
+    template: charts/weave-trace-agent-scoring-worker/templates/deployment.yaml
+    set:
+      weave-trace-agent-scoring-worker.install: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE, value: weave-agent-scoring-worker}
+  - it: names weave-trace-alert-worker independently of the release
+    template: charts/weave-trace-alert-worker/templates/deployment.yaml
+    set:
+      weave-trace-alert-worker.install: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE, value: weave-alert-worker}
+  - it: keeps explicit service names without duplicating DD_SERVICE
+    template: charts/weave-trace-agent-scoring-worker/templates/deployment.yaml
+    set:
+      weave-trace-agent-scoring-worker.install: true
+      weave-trace-agent-scoring-worker.extraEnv.DD_SERVICE: custom-dd-worker
+      weave-trace-agent-scoring-worker.env.OTEL_SERVICE_NAME: custom-otel-worker
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "DD_SERVICE")].value
+          value: custom-dd-worker
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_SERVICE_NAME, value: custom-otel-worker}
