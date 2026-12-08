@@ -1,0 +1,42 @@
+{{- if hasKey .Subcharts "agent-pulse-tag-scoring-worker" -}}
+  {{- if not (index .Values "weave-trace" "install") -}}
+    {{- fail "agent-pulse-tag-scoring-worker requires weave-trace.install=true to produce completed-turn events" -}}
+  {{- end -}}
+  {{- $worker := index .Values "agent-pulse-tag-scoring-worker" -}}
+  {{- $workerEnv := include "wandb.agentLensExplicitContainerEnv" (dict "root" (index .Subcharts "agent-pulse-tag-scoring-worker") "container" "tag-scoring-worker") | fromYaml -}}
+  {{- $traceEnv := include "wandb.agentLensExplicitContainerEnv" (dict "root" (index .Subcharts "weave-trace") "container" "weave-trace") | fromYaml -}}
+  {{- $traceHost := default dict (get $traceEnv "KAFKA_BROKER_HOST") -}}
+  {{- $workerHost := default dict (get $workerEnv "KAFKA_BROKER_HOST") -}}
+  {{- $traceBroker := or (not (empty $traceHost.value)) (not (empty $traceHost.valueFrom)) -}}
+  {{- $workerBroker := or (not (empty $workerHost.value)) (not (empty $workerHost.valueFrom)) -}}
+  {{- $sharedBroker := or .Values.kafka.install .Values.bufstream.install .Values.global.kafka.brokerHost -}}
+  {{- $explicitPair := and $traceBroker $workerBroker -}}
+  {{- if not (or $sharedBroker $explicitPair) -}}
+    {{- fail "agent-pulse-tag-scoring-worker requires Kafka/Bufstream installation, global.kafka.brokerHost or explicit broker overrides on both weave-trace and the worker" -}}
+  {{- end -}}
+  {{- $endpoint := include "wandb.agentLensWorkerKafkaEndpoint" (dict "root" . "env" $workerEnv) | fromYaml -}}
+  {{- $protocol := include "wandb.kafka.bundledListenerProtocol" (dict "root" . "host" $endpoint.host "port" $endpoint.port) -}}
+  {{- $bundledKafka := ne $protocol "" -}}
+  {{- if and $bundledKafka (not (has $protocol (list "PLAINTEXT" "SASL_PLAINTEXT"))) -}}
+    {{- fail "agent-pulse-tag-scoring-worker supports bundled Kafka PLAINTEXT or SASL_PLAINTEXT listeners only" -}}
+  {{- end -}}
+  {{- $multiUser := gt (len (dig "sasl" "client" "users" (list) .Values.kafka)) 1 -}}
+  {{- if and $bundledKafka (hasPrefix "SASL_" $protocol) $multiUser -}}
+    {{- $reference := dict "name" (include "wandb.kafka.passwordSecret" .) "key" (include "wandb.kafka.passwordSecret.passwordKey" .) -}}
+    {{- if hasKey $workerEnv "KAFKA_CLIENT_PASSWORD" -}}
+      {{- $password := get $workerEnv "KAFKA_CLIENT_PASSWORD" -}}
+      {{- $reference = dig "valueFrom" "secretKeyRef" dict $password -}}
+    {{- end -}}
+    {{- $brokerSecret := include "kafka.saslSecretName" (index .Subcharts "kafka") -}}
+    {{- $listPassword := and (eq (default "" $reference.key) "client-passwords") (eq (default "" $reference.name) $brokerSecret) -}}
+    {{- if $listPassword -}}
+      {{- fail "agent-pulse-tag-scoring-worker requires env.KAFKA_CLIENT_PASSWORD referencing a single-password Secret key for multi-user Kafka" -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if not (has $worker.kafka.autoOffsetReset (list "earliest" "latest")) -}}
+    {{- fail "agent-pulse-tag-scoring-worker.kafka.autoOffsetReset must be earliest or latest" -}}
+  {{- end -}}
+  {{- if lt (int $worker.maxConcurrentInferenceRequests) 1 -}}
+    {{- fail "agent-pulse-tag-scoring-worker.maxConcurrentInferenceRequests must be at least 1" -}}
+  {{- end -}}
+{{- end -}}

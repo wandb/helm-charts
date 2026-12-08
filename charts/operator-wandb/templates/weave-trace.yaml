@@ -1,3 +1,4 @@
+{{- $tagWorkerEnabled := hasKey .Subcharts "agent-pulse-tag-scoring-worker" -}}
 {{- $alertWorkerEnabled := index .Values "weave-trace-alert-worker" "install" -}}
 {{- if $alertWorkerEnabled -}}
   {{- if not (index .Values "weave-trace" "install") -}}
@@ -31,7 +32,8 @@ data:
 {{- /* Both consumers need finished-call events, even when scoring is disabled. */}}
   WEAVE_ENABLE_ONLINE_EVAL: {{ or (index .Values "weave-trace-worker" "install") (index .Values "weave-trace-alert-worker" "install") | quote }}
   WEAVE_ENABLE_EVALUATE_MODEL_WORKER: {{ (get  .Values "weave-evaluate-model-worker").install | quote }}
-  WEAVE_ENABLE_AGENT_SCORING: {{ (get  .Values "weave-trace-agent-scoring-worker").install | quote }}
+{{- /* Both Go Tags and the existing Python worker consume agent scoring events. */}}
+  WEAVE_ENABLE_AGENT_SCORING: {{ or (index .Values "weave-trace-agent-scoring-worker" "install") $tagWorkerEnabled | quote }}
   WEAVE_TRACE_SERVER_BASE_URL: "{{ .Values.global.host }}/traces"
   WANDB_INTERNAL_SERVICE_TOKEN_SECRET_NAME: "weave-worker-auth"
   KAFKA_BROKER_HOST: "{{ include "wandb.kafka.brokerHost" . }}"
