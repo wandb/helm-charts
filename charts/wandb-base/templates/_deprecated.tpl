@@ -70,7 +70,10 @@ Handles merging a set of pod annotations
 Handles merging a set of non-selector labels
 */}}
 {{- define "wandb-base.podLabels" -}}
-  {{- $allLabels := merge .Values.podLabels .Values.pod.labels .Values.global.pod.labels -}}
+  {{- $allLabels := merge (deepCopy (.Values.podLabels | default dict)) .Values.pod.labels .Values.global.pod.labels -}}
+  {{- range .Values.podLabelsTpls -}}
+    {{- $allLabels = merge $allLabels (tpl . $ | fromYaml) -}}
+  {{- end -}}
   {{- if $allLabels -}}
     {{- range $key, $value := $allLabels }}
 {{ $key }}: {{ $value | trunc 63 | quote }}
