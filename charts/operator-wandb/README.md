@@ -802,9 +802,14 @@ RDS IAM token authentication is not supported by Lens: installations using it mu
 provide a password-based override.
 
 For a separate MySQL connection, set `global.mysql.agentLens.connectionSecret` to
-an existing Secret containing a complete `DATABASE_URL` with URL-encoded credentials. This override
-applies to every Lens service and replaces the inherited connection entirely.
-For verified TLS, use `tls=true`; a CA mount alone does not enable TLS.
+an existing Secret with `host`, `port`, `user`, `password` and `database` keys.
+These map directly to `MYSQL_*` variables for every Lens service and replace
+Gorilla's connection settings entirely. Passwords are raw values; no URL encoding
+is needed. Optional `tlsMode` and `caCertPath` keys configure TLS for this connection.
+Use `tlsMode: "true"` for verified TLS with system roots, or supply a mounted PEM
+path through `caCertPath` for custom roots. The Secret does not mount that file;
+use the existing certificate/volume configuration. A CA mount alone does not enable
+TLS. Dedicated never emits `DATABASE_URL`; that format remains for SaaS compatibility.
 Per-service `connectionSecret` settings have moved to this umbrella setting.
 
 ClickHouse reuses the complete `WF_CLICKHOUSE_*` configuration selected for Trace,

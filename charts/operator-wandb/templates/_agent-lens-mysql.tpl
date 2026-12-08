@@ -5,14 +5,29 @@
   {{- end -}}
   {{- $mysql := .Values.global.mysql.agentLens -}}
   {{- if $mysql.connectionSecret }}
-- name: DATABASE_URL
+    {{- range $field := list
+    (dict "env" "MYSQL_HOST" "key" "host")
+    (dict "env" "MYSQL_PORT" "key" "port")
+    (dict "env" "MYSQL_USER" "key" "user")
+    (dict "env" "MYSQL_PASSWORD" "key" "password")
+    (dict "env" "MYSQL_DATABASE" "key" "database")
+    (dict "env" "MYSQL_TLS_MODE" "key" "tlsMode" "optional" true)
+    (dict "env" "MYSQL_CA_CERT_PATH" "key" "caCertPath" "optional" true)
+    }}
+      {{/* Clear a previous inline CR value, matching Gorilla's fromSecret path. */}}
+- name: {{ $field.env }}
+  value: ""
   valueFrom:
     secretKeyRef:
       name: {{ $mysql.connectionSecret | quote }}
-      key: DATABASE_URL
+      key: {{ $field.key }}
+      {{- if $field.optional }}
+      optional: true
+      {{- end }}
+    {{- end }}
   {{- else }}
     {{- if .Values.global.mysql.rdsIamAuth -}}
-      {{- fail "Lens does not support MySQL RDS IAM authentication; set global.mysql.agentLens.connectionSecret to a password-based DATABASE_URL" -}}
+      {{- fail "Lens does not support MySQL RDS IAM authentication; set global.mysql.agentLens.connectionSecret to a password-based MySQL Secret" -}}
     {{- end -}}
     {{- range $env := (include "wandb.mysqlConfigEnvs" . | fromYamlArray) }}
       {{- if ne $env.name "MYSQL_DATABASE" }}
