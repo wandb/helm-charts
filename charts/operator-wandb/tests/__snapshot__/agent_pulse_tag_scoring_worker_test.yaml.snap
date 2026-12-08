@@ -1,0 +1,204 @@
+runs the worker through the CA entrypoint with no HTTP probe:
+  1: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      annotations:
+        reloader.stakater.com/auto: "true"
+      labels:
+        app.kubernetes.io/instance: customer-a
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: agent-pulse-tag-scoring-worker
+        app.kubernetes.io/version: test-release
+        helm.sh/chart: agent-pulse-tag-scoring-worker-0.13.4
+      name: customer-a-agent-pulse-tag-scoring-worker
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/instance: customer-a
+          app.kubernetes.io/name: agent-pulse-tag-scoring-worker
+      strategy:
+        rollingUpdate:
+          maxSurge: 1
+          maxUnavailable: 0
+        type: RollingUpdate
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/instance: customer-a
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/name: agent-pulse-tag-scoring-worker
+            app.kubernetes.io/version: test-release
+            helm.sh/chart: agent-pulse-tag-scoring-worker-0.13.4
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - /app/bin/tag-scoring-worker
+              command:
+                - /usr/local/bin/wandb-entrypoint
+              env:
+                - name: MYSQL_CREDENTIALS_URL_ENCODED
+                  value: "false"
+                - name: MYSQL_HOST
+                  value: ""
+                  valueFrom:
+                    secretKeyRef:
+                      key: host
+                      name: lens-connections
+                - name: MYSQL_PORT
+                  value: ""
+                  valueFrom:
+                    secretKeyRef:
+                      key: port
+                      name: lens-connections
+                - name: MYSQL_USER
+                  value: ""
+                  valueFrom:
+                    secretKeyRef:
+                      key: user
+                      name: lens-connections
+                - name: MYSQL_PASSWORD
+                  value: ""
+                  valueFrom:
+                    secretKeyRef:
+                      key: password
+                      name: lens-connections
+                - name: MYSQL_DATABASE
+                  value: ""
+                  valueFrom:
+                    secretKeyRef:
+                      key: database
+                      name: lens-connections
+                - name: MYSQL_TLS_MODE
+                  value: ""
+                  valueFrom:
+                    secretKeyRef:
+                      key: tlsMode
+                      name: lens-connections
+                      optional: true
+                - name: MYSQL_CA_CERT_PATH
+                  value: ""
+                  valueFrom:
+                    secretKeyRef:
+                      key: caCertPath
+                      name: lens-connections
+                      optional: true
+                - name: KAFKA_BROKER_HOST
+                  valueFrom:
+                    configMapKeyRef:
+                      key: KAFKA_BROKER_HOST
+                      name: customer-a-kafka-configmap
+                - name: KAFKA_BROKER_PORT
+                  valueFrom:
+                    configMapKeyRef:
+                      key: KAFKA_BROKER_PORT
+                      name: customer-a-kafka-configmap
+                - name: KAFKA_CLIENT_USER
+                  valueFrom:
+                    configMapKeyRef:
+                      key: KAFKA_TAG_SCORING_CLIENT_USER
+                      name: customer-a-kafka-configmap
+                - name: KAFKA_CLIENT_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      key: KAFKA_CLIENT_PASSWORD
+                      name: customer-a-kafka
+                      optional: true
+                - name: KAFKA_TOPIC
+                  value: weave.score_agent_spans
+                - name: KAFKA_CONSUMER_GROUP_ID
+                  value: agent-pulse-tag-scoring-worker
+                - name: KAFKA_AUTO_OFFSET_RESET
+                  value: latest
+                - name: SERVERLESS_INFERENCE_MAX_CONCURRENT_REQUESTS
+                  value: "16"
+                - name: WF_CLICKHOUSE_HOST
+                  value: customer-a-clickhouse-headless
+                - name: WF_CLICKHOUSE_PORT
+                  value: "8123"
+                - name: WF_CLICKHOUSE_DATABASE
+                  value: weave_trace_db
+                - name: WF_CLICKHOUSE_USER
+                  value: default
+                - name: WF_CLICKHOUSE_REPLICATED
+                  value: "false"
+                - name: WF_CLICKHOUSE_PASS
+                  valueFrom:
+                    secretKeyRef:
+                      key: CLICKHOUSE_PASSWORD
+                      name: customer-a-clickhouse
+              envFrom: null
+              image: wandb/agent-pulse:test-release
+              imagePullPolicy: IfNotPresent
+              name: tag-scoring-worker
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /usr/local/share/ca-certificates/
+                  name: wandb-ca-certs-root
+                - mountPath: /usr/local/share/ca-certificates/inline
+                  name: wandb-ca-certs
+                - mountPath: /usr/local/share/ca-certificates/configmap
+                  name: wandb-ca-certs-user
+                - mountPath: /etc/ssl/certs/redis_ca.pem
+                  name: redis-ca
+                  subPath: redis_ca.pem
+                - mountPath: /tmp
+                  name: temp-dir
+          securityContext:
+            fsGroup: 65534
+            fsGroupChangePolicy: OnRootMismatch
+            runAsGroup: 65534
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          serviceAccountName: customer-a-agent-pulse-tag-scoring-worker
+          terminationGracePeriodSeconds: 30
+          topologySpreadConstraints:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: customer-a
+                  app.kubernetes.io/name: agent-pulse-tag-scoring-worker
+              maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: ScheduleAnyway
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: customer-a
+                  app.kubernetes.io/name: agent-pulse-tag-scoring-worker
+              maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+          volumes:
+            - emptyDir: {}
+              name: wandb-ca-certs-root
+            - configMap:
+                name: customer-a-ca-certs
+              name: wandb-ca-certs
+            - configMap:
+                name: customer-roots
+                optional: true
+              name: wandb-ca-certs-user
+            - name: redis-ca
+              secret:
+                items:
+                  - key: REDIS_CA_CERT
+                    path: redis_ca.pem
+                optional: true
+                secretName: customer-a-redis-secret
+            - emptyDir: {}
+              name: temp-dir
