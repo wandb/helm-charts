@@ -4,6 +4,8 @@
     {{- fail "service connectionSecret has moved to global.mysql.agentLens.connectionSecret" -}}
   {{- end -}}
   {{- $mysql := .Values.global.mysql.agentLens -}}
+- name: MYSQL_CREDENTIALS_URL_ENCODED
+  value: {{ ternary "false" "true" (not (empty $mysql.connectionSecret)) | quote }}
   {{- if $mysql.connectionSecret }}
     {{- range $field := list
     (dict "env" "MYSQL_HOST" "key" "host")

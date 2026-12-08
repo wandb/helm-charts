@@ -793,7 +793,9 @@ and the [shared MySQL environment loader](https://github.com/wandb/agent-lens/pu
 endpoints served under `/traces`, including the bundled Trace service.
 
 All Lens services reuse Gorilla's MySQL host, port, user, password and CA references
-by default. `global.mysql.agentLens.database` selects their shared logical database
+by default. Inherited credentials use Gorilla's URL-encoding convention and are
+decoded once by Lens; separate Lens override Secrets use raw credentials.
+`global.mysql.agentLens.database` selects their shared logical database
 (default `agent_lens`). Provision this database and grant the existing MySQL user
 access before enabling Lens; the chart does not create it or change migration ownership.
 Custom MySQL CAs use the existing mounts and verified TLS. Otherwise the loader
@@ -811,6 +813,23 @@ path through `caCertPath` for custom roots. The Secret does not mount that file;
 use the existing certificate/volume configuration. A CA mount alone does not enable
 TLS. Dedicated never emits `DATABASE_URL`; that format remains for SaaS compatibility.
 Per-service `connectionSecret` settings have moved to this umbrella setting.
+
+Changing connection settings does not copy existing Lens data. Prefer keeping
+an existing installation pointed at its current Lens database during this
+configuration migration. Before switching to a different server or logical
+database, the application/database owners must plan and complete a data cutover:
+
+- Back up the source and establish a tested restore path. Pause Lens writes and
+  workers for the final copy (or use an owner-approved replication/catch-up plan).
+- Copy the existing Lens schema and data, including migration metadata, using a
+  method supported by the source/target MySQL versions. Coordinate schema-version
+  compatibility with the application owners; provisioning an empty database or
+  running schema migrations alone does not transfer existing records.
+- Validate the destination's schema, records and application reads before
+  switching all Lens services together. Verify application writes after cutover
+  and retain the source and backups through the agreed rollback window.
+- If writes reach the new database, reconcile them before rolling back. Restoring
+  the old Secret/values alone would leave those newer writes behind.
 
 When upgrading from the old per-service connection Secret:
 
@@ -923,9 +942,23 @@ shared Kafka ConfigMap and `KAFKA_CLIENT_PASSWORD` from the existing Kafka
 password Secret (`global.kafka.passwordSecret` selects a custom name/key).
 A nonempty username enables SASL and requires a password; without a username,
 a password is unused and the existing unauthenticated Bufstream path is retained.
+A shared broker carrying multiple installations' fixed scoring topic is not a
+supported tenant-isolation setup: using a different consumer group alone does
+not isolate customer data. Provision a broker/topic boundary per installation;
+the default group is intended for that isolated-broker topology.
+
 The bundled listener's protocol controls whether its username/password are emitted:
 `SASL_PLAINTEXT` uses credentials; `PLAINTEXT` does not. TLS/SCRAM are not enabled
-by this application change. The chart rejects unsupported bundled TLS listeners.
+by this application change. The chart rejects unsupported bundled TLS listeners only while the worker
+inherits that bundled endpoint; explicit worker broker overrides are allowed.
+Protocol matching is case-insensitive. For multi-user Kafka Secrets, the worker
+requires an explicit password reference to a single user's password key through
+its env.KAFKA_CLIENT_PASSWORD setting; do not pass the comma-separated
+client-passwords list as one password. That key may live in the existing Secret.
+Externally selected brokers retain their configured credentials. Set
+`global.kafka.user: ""` for an unauthenticated external broker, or clear the
+worker username through its env override when other consumers need the shared
+credentials. Dedicated managed-spec defaults do the latter for Bufstream.
 For an external SASL broker, supply the worker's username through
 `agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER` and an appropriate password
 Secret reference through `env.KAFKA_CLIENT_PASSWORD` or the shared password Secret.
