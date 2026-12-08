@@ -133,3 +133,12 @@ pubsub:/{{ .Values.global.pubSub.project }}/{{ .Values.global.pubSub.filestreamT
 {{ include "wandb.mysql" . }}
   {{- end -}}
 {{- end -}}
+
+{{/* Scope plaintext auth selection to this consumer; preserve existing Kafka helpers. */}}
+{{- define "wandb.kafka.tagScoringUser" -}}
+  {{- $bundled := and .Values.kafka.install (empty .Values.global.kafka.brokerHost) -}}
+  {{- $protocol := upper (dig "listeners" "client" "protocol" "PLAINTEXT" .Values.kafka) -}}
+  {{- if not (and $bundled (eq $protocol "PLAINTEXT")) -}}
+{{ include "wandb.kafka.user" . }}
+  {{- end -}}
+{{- end -}}
