@@ -812,6 +812,29 @@ use the existing certificate/volume configuration. A CA mount alone does not ena
 TLS. Dedicated never emits `DATABASE_URL`; that format remains for SaaS compatibility.
 Per-service `connectionSecret` settings have moved to this umbrella setting.
 
+When upgrading from the old per-service connection Secret:
+
+1. Select an image containing the shared MySQL loader before switching the chart
+   configuration. That image still accepts the old `DATABASE_URL` configuration.
+2. For a separate connection, have the existing secret-delivery owner populate
+   `host`, `port`, `user`, `password` and `database` in the target Secret **before**
+   changing the Helm values. Use the decoded URL components (raw password bytes),
+   with `port` set to `3306` if omitted from the old URL. Review TLS settings and
+   supply `tlsMode`/`caCertPath` and the required CA mount where needed. Keep the
+   existing Secret keys, including `DATABASE_URL`, while old consumers or rollback
+   still require them. Adding the new keys to the same Secret is supported; if
+   creating a new Secret, retain the old Secret for rollback.
+3. Remove `agent-pulse.connectionSecret` and
+   `agent-pulse-tag-scoring-worker.connectionSecret`, then set
+   `global.mysql.agentLens.connectionSecret` once to that prepared Secret.
+   Renaming the Helm value alone is insufficient: a Secret containing only
+   `DATABASE_URL` cannot start the new workloads. The override's `database` key
+   selects the logical database for every Lens service.
+4. If adopting the shared Gorilla connection instead, leave the umbrella
+   `connectionSecret` empty, remove the old per-service values, and provision the
+   database selected by `global.mysql.agentLens.database` plus the shared user's
+   grants before switching. Preserve the old Secret and values for rollback.
+
 ClickHouse reuses the complete `WF_CLICKHOUSE_*` configuration selected for Trace,
 including existing Secret/ConfigMap references; no separate Lens ClickHouse Secret
 or ConfigMap is created.
