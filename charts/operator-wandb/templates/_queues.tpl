@@ -1,10 +1,3 @@
-{{/* Bundled plaintext omits credentials; external endpoints retain their configured identity. */}}
-{{- define "wandb.kafka.useConfiguredCredentials" -}}
-  {{- $external := not (empty .Values.global.kafka.brokerHost) -}}
-  {{- $bundledSASL := and .Values.kafka.install (hasPrefix "SASL_" (upper .Values.kafka.listeners.client.protocol)) -}}
-{{- or $external $bundledSASL -}}
-{{- end -}}
-
 {{/*
 These are the variables a service can expect
             - name: KAFKA_BROKER_HOST
@@ -24,7 +17,7 @@ These are the variables a service can expect
 Return the kafka client user
 */}}
 {{- define "wandb.kafka.user" -}}
-  {{- if eq (include "wandb.kafka.useConfiguredCredentials" .) "true" -}}
+  {{- if .Values.kafka.install -}}
 {{ .Values.global.kafka.user }}
   {{- end -}}
 {{- end -}}
@@ -33,7 +26,7 @@ Return the kafka client user
 Return the kafka client password
 */}}
 {{- define "wandb.kafka.password" -}}
-  {{- if eq (include "wandb.kafka.useConfiguredCredentials" .) "true" -}}
+  {{- if .Values.kafka.install -}}
 {{ .Values.global.kafka.password }}
   {{- end -}}
 {{- end -}}
@@ -138,5 +131,14 @@ pubsub:/{{ .Values.global.pubSub.project }}/{{ .Values.global.pubSub.filestreamT
 pubsub:/{{ .Values.global.pubSub.project }}/{{ .Values.global.pubSub.filestreamTopic }}/{{ .Values.pubSub.subscription }}
   {{- else -}}
 {{ include "wandb.mysql" . }}
+  {{- end -}}
+{{- end -}}
+
+{{/* Scope plaintext auth selection to this consumer; preserve existing Kafka helpers. */}}
+{{- define "wandb.kafka.tagScoringUser" -}}
+  {{- $bundled := and .Values.kafka.install (empty .Values.global.kafka.brokerHost) -}}
+  {{- $protocol := upper (dig "listeners" "client" "protocol" "PLAINTEXT" .Values.kafka) -}}
+  {{- if not (and $bundled (eq $protocol "PLAINTEXT")) -}}
+{{ include "wandb.kafka.user" . }}
   {{- end -}}
 {{- end -}}

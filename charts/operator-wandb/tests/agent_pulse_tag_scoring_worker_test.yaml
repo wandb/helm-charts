@@ -4,6 +4,7 @@ templates:
   - charts/agent-pulse-tag-scoring-worker/templates/service.yaml
   - templates/agent-pulse-tag-scoring-worker-validation.yaml
   - templates/weave-trace.yaml
+  - charts/weave-trace/templates/deployment.yaml
   - templates/kafka.yaml
 release:
   name: customer-a
@@ -166,7 +167,7 @@ tests:
       bufstream.install: false
     asserts:
       - failedTemplate:
-          errorMessage: agent-pulse-tag-scoring-worker requires Kafka/Bufstream installation or global.kafka.brokerHost
+          errorMessage: "agent-pulse-tag-scoring-worker requires Kafka/Bufstream installation, global.kafka.brokerHost or explicit broker overrides on both weave-trace and the worker"
   - it: accepts bundled Bufstream
     template: templates/weave-trace.yaml
     set:
@@ -303,7 +304,7 @@ tests:
             valueFrom:
               configMapKeyRef:
                 name: customer-a-kafka-configmap
-                key: KAFKA_CLIENT_USER
+                key: KAFKA_TAG_SCORING_CLIENT_USER
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -336,22 +337,8 @@ tests:
       value: ConfigMap
     asserts:
       - equal:
-          path: data.KAFKA_CLIENT_USER
+          path: data.KAFKA_TAG_SCORING_CLIENT_USER
           value: ""
-  - it: omits the bundled password for a plaintext listener
-    template: templates/kafka.yaml
-    set:
-      global.kafka.brokerHost: ""
-      kafka.install: true
-      kafka.listeners.client.protocol: PLAINTEXT
-    documentSelector:
-      path: kind
-      value: Secret
-    asserts:
-      - equal:
-          path: data
-          value:
-            KAFKA_CLIENT_PASSWORD: null
   - it: rejects a bundled TLS listener unsupported by the worker
     template: templates/agent-pulse-tag-scoring-worker-validation.yaml
     set:
@@ -551,6 +538,9 @@ tests:
       kafka.install: true
       global.kafka.brokerHost: ""
       kafka.sasl.client.users: [wandb, another-user]
+      global.kafka.passwordSecret.name: broker-credentials
+      global.kafka.passwordSecret.passwordKey: client-passwords
+      kafka.sasl.existingSecret: broker-credentials
     asserts:
       - failedTemplate:
           errorMessage: agent-pulse-tag-scoring-worker requires env.KAFKA_CLIENT_PASSWORD referencing a single-password Secret key for multi-user Kafka
@@ -619,12 +609,23 @@ tests:
       - equal:
           path: data.KAFKA_CLIENT_PASSWORD
           value: ZmFrZS1wYXNzd29yZA==
-  - it: permits an explicit worker broker without bundled broker installation
-    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+  - it: rejects a worker-only override without a configured producer broker
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
     set:
       kafka.install: false
       bufstream.install: false
       global.kafka.brokerHost: ""
+      agent-pulse-tag-scoring-worker.env.KAFKA_BROKER_HOST: alternate-broker
+    asserts:
+      - failedTemplate:
+          errorMessage: "agent-pulse-tag-scoring-worker requires Kafka/Bufstream installation, global.kafka.brokerHost or explicit broker overrides on both weave-trace and the worker"
+  - it: accepts matching explicit producer and worker brokers
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set: &matching_brokers
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.env.KAFKA_BROKER_HOST: alternate-broker
       agent-pulse-tag-scoring-worker.env.KAFKA_BROKER_HOST: alternate-broker
     asserts:
       - contains:
@@ -632,3 +633,52 @@ tests:
           content:
             name: KAFKA_BROKER_HOST
             value: alternate-broker
+  - it: delivers the explicit broker to the Trace producer pod
+    template: charts/weave-trace/templates/deployment.yaml
+    set: *matching_brokers
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: alternate-broker
+  - it: allows generated single-password app Secrets with multi-user broker credentials
+    template: templates/kafka.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      global.kafka.password: worker-password
+      kafka.sasl.client.users: [wandb, another-user]
+      kafka.sasl.client.passwords: worker-password,other-password
+    documentSelector:
+      path: kind
+      value: Secret
+    asserts:
+      - equal:
+          path: data.KAFKA_CLIENT_PASSWORD
+          value: d29ya2VyLXBhc3N3b3Jk
+  - it: preserves non-Lens external plaintext broker settings when Kafka is not installed
+    template: templates/kafka.yaml
+    set:
+      agent-lens.install: false
+      kafka.install: false
+      global.kafka.brokerHost: external-plaintext-broker
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.KAFKA_CLIENT_USER
+          value: ""
+      - notExists:
+          path: data.KAFKA_TAG_SCORING_CLIENT_USER
+  - it: rejects a producer-only override without a configured worker broker
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.env.KAFKA_BROKER_HOST: alternate-broker
+    asserts:
+      - failedTemplate:
+          errorMessage: "agent-pulse-tag-scoring-worker requires Kafka/Bufstream installation, global.kafka.brokerHost or explicit broker overrides on both weave-trace and the worker"

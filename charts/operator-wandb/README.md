@@ -795,9 +795,11 @@ endpoints served under `/traces`, including the bundled Trace service.
 All Lens services reuse Gorilla's MySQL host, port, user, password and CA references
 by default. Inherited credentials use Gorilla's URL-encoding convention and are
 decoded once by Lens; separate Lens override Secrets use raw credentials.
-`global.mysql.agentLens.database` selects their shared logical database
-(default `agent_lens`). Provision this database and grant the existing MySQL user
-access before enabling Lens; the chart does not create it or change migration ownership.
+For the inherited Gorilla connection, `global.mysql.agentLens.database` selects
+the shared Lens logical database
+(default `agent_lens`). With `connectionSecret` set, its `database` key selects
+the database for both workloads and this Helm database value is ignored.
+Provision the selected database and grant the selected MySQL user access before enabling Lens; the chart does not create it or change migration ownership.
 Custom MySQL CAs use the existing mounts and verified TLS. Otherwise the loader
 uses `tls=preferred`, matching Gorilla's password-based connection configuration.
 RDS IAM token authentication is not supported by Lens: installations using it must
@@ -937,9 +939,9 @@ is `agent-pulse-tag-scoring-worker` and offset reset defaults to `latest`;
 `kafka.consumerGroupID` and `kafka.autoOffsetReset` are configurable. First
 consumption with no saved offsets starts at the end; it is not a backfill.
 Select an image containing the Go worker's [optional SASL/PLAIN support](https://github.com/wandb/agent-lens/pull/1505)
-before using an authenticated broker. The worker reads `KAFKA_CLIENT_USER` from the
-shared Kafka ConfigMap and `KAFKA_CLIENT_PASSWORD` from the existing Kafka
-password Secret (`global.kafka.passwordSecret` selects a custom name/key).
+before using an authenticated broker. The worker reads its `KAFKA_CLIENT_USER`
+from the existing Kafka ConfigMap key `KAFKA_TAG_SCORING_CLIENT_USER`, and its
+`KAFKA_CLIENT_PASSWORD` from the existing Kafka password Secret (`global.kafka.passwordSecret` selects a custom name/key).
 A nonempty username enables SASL and requires a password; without a username,
 a password is unused and the existing unauthenticated Bufstream path is retained.
 A shared broker carrying multiple installations' fixed scoring topic is not a
@@ -947,24 +949,30 @@ supported tenant-isolation setup: using a different consumer group alone does
 not isolate customer data. Provision a broker/topic boundary per installation;
 the default group is intended for that isolated-broker topology.
 
-The bundled listener's protocol controls whether its username/password are emitted:
-`SASL_PLAINTEXT` uses credentials; `PLAINTEXT` does not. TLS/SCRAM are not enabled
+For the tagging worker, the bundled listener's protocol controls whether its SASL
+username is exposed: `SASL_PLAINTEXT` uses the shared identity; `PLAINTEXT` leaves
+it empty. A referenced password is unused when the worker username is empty. TLS/SCRAM are not enabled
 by this application change. The chart rejects unsupported bundled TLS listeners only while the worker
 inherits that bundled endpoint; explicit worker broker overrides are allowed.
 Protocol matching is case-insensitive. For multi-user Kafka Secrets, the worker
 requires an explicit password reference to a single user's password key through
 its env.KAFKA_CLIENT_PASSWORD setting; do not pass the comma-separated
 client-passwords list as one password. That key may live in the existing Secret.
-Externally selected brokers retain their configured credentials. Set
-`global.kafka.user: ""` for an unauthenticated external broker, or clear the
-worker username through its env override when other consumers need the shared
-credentials. Dedicated managed-spec defaults do the latter for Bufstream.
+Existing consumers keep their original shared credential behavior. The new
+worker-specific ConfigMap key disables SASL for a bundled plaintext listener
+without changing Gorilla's username/password. For external authenticated brokers
+when Kafka is not installed, supply the worker's explicit username and password
+references below. Unauthenticated Bufstream retains an empty worker identity.
 For an external SASL broker, supply the worker's username through
 `agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER` and an appropriate password
 Secret reference through `env.KAFKA_CLIENT_PASSWORD` or the shared password Secret.
 Do not put password values in Helm values. Configure matching credentials on the
 Trace producer and any other consumers when using SASL. Existing worker env
-overrides remain available for custom listener configuration.
+overrides remain available for custom listener configuration. Producer and worker
+must reach the same logical broker/topic; changing the worker alone does not
+redirect Trace. Without a shared or bundled broker, configure Trace's explicit
+KAFKA_BROKER_HOST too, including matching port/auth settings. Different listener
+addresses are allowed only when they route to that same logical broker.
 
 Trace's `WEAVE_ENABLE_AGENT_SCORING` is true when this Go worker is installed or
 the existing Python agent-scoring worker is installed. Opting out of Go Tags does

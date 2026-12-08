@@ -4,8 +4,12 @@
   {{- end -}}
   {{- $worker := index .Values "agent-pulse-tag-scoring-worker" -}}
   {{- $workerEnv := default dict $worker.env -}}
-  {{- if not (or .Values.kafka.install .Values.bufstream.install .Values.global.kafka.brokerHost (hasKey $workerEnv "KAFKA_BROKER_HOST")) -}}
-    {{- fail "agent-pulse-tag-scoring-worker requires Kafka/Bufstream installation or global.kafka.brokerHost" -}}
+  {{- $traceEnv := default dict (index .Values "weave-trace" "env") -}}
+  {{- $traceBroker := not (empty (get $traceEnv "KAFKA_BROKER_HOST")) -}}
+  {{- $sharedBroker := or .Values.kafka.install .Values.bufstream.install .Values.global.kafka.brokerHost -}}
+  {{- $explicitPair := and $traceBroker (not (empty (get $workerEnv "KAFKA_BROKER_HOST"))) -}}
+  {{- if not (or $sharedBroker $explicitPair) -}}
+    {{- fail "agent-pulse-tag-scoring-worker requires Kafka/Bufstream installation, global.kafka.brokerHost or explicit broker overrides on both weave-trace and the worker" -}}
   {{- end -}}
   {{- $bundledKafka := and .Values.kafka.install (empty .Values.global.kafka.brokerHost) (not (hasKey $workerEnv "KAFKA_BROKER_HOST")) -}}
   {{- $protocol := upper (dig "listeners" "client" "protocol" "PLAINTEXT" .Values.kafka) -}}
@@ -13,7 +17,7 @@
     {{- fail "agent-pulse-tag-scoring-worker supports bundled Kafka PLAINTEXT or SASL_PLAINTEXT listeners only" -}}
   {{- end -}}
   {{- $multiUser := gt (len (dig "sasl" "client" "users" (list) .Values.kafka)) 1 -}}
-  {{- $listPassword := or (empty .Values.global.kafka.passwordSecret.name) (eq (include "wandb.kafka.passwordSecret.passwordKey" .) "client-passwords") -}}
+  {{- $listPassword := and (not (empty .Values.global.kafka.passwordSecret.name)) (eq (include "wandb.kafka.passwordSecret.passwordKey" .) "client-passwords") -}}
   {{- if and $bundledKafka (hasPrefix "SASL_" $protocol) $multiUser $listPassword (not (hasKey $workerEnv "KAFKA_CLIENT_PASSWORD")) -}}
     {{- fail "agent-pulse-tag-scoring-worker requires env.KAFKA_CLIENT_PASSWORD referencing a single-password Secret key for multi-user Kafka" -}}
   {{- end -}}

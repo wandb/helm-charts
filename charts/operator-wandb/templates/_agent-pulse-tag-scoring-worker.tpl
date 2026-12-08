@@ -4,13 +4,18 @@
     {{- fail "agent-pulse-tag-scoring-worker requires an explicit image.tag or image.digest" -}}
   {{- end -}}
 {{ include "wandb.agentLensMySQLEnvs" . }}
-  {{- range $key := list "KAFKA_BROKER_HOST" "KAFKA_BROKER_PORT" "KAFKA_CLIENT_USER" }}
+  {{- range $key := list "KAFKA_BROKER_HOST" "KAFKA_BROKER_PORT" }}
 - name: {{ $key }}
   valueFrom:
     configMapKeyRef:
       name: {{ printf "%s-kafka-configmap" $.Release.Name | quote }}
       key: {{ $key }}
   {{- end }}
+- name: KAFKA_CLIENT_USER
+  valueFrom:
+    configMapKeyRef:
+      name: {{ printf "%s-kafka-configmap" .Release.Name | quote }}
+      key: KAFKA_TAG_SCORING_CLIENT_USER
 - name: KAFKA_CLIENT_PASSWORD
   valueFrom:
     secretKeyRef:
