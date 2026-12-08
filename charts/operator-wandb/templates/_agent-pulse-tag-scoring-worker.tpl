@@ -44,5 +44,12 @@
   {{- $globalEnv := ternary dict (default dict $values.global.env) $optOut -}}
   {{- $globalExtraEnv := ternary dict (default dict $values.global.extraEnv) $optOut -}}
   {{- $containerEnv := default dict (dig .container "env" dict $values.containers) -}}
-{{ merge (deepCopy $containerEnv) (default dict $values.env) (default dict $values.extraEnv) $globalEnv $globalExtraEnv | toYaml }}
+  {{- $env := merge (deepCopy $containerEnv) (default dict $values.env) (default dict $values.extraEnv) $globalEnv $globalExtraEnv -}}
+  {{- $sizing := include "wandb-base.sizingInfo" $root | fromYaml -}}
+  {{- $env = merge $env (default dict $sizing.env) -}}
+  {{- $resolved := dict -}}
+  {{- range (tpl (include "wandb-base.env" (dict "env" $env)) $root | fromYamlArray) -}}
+    {{- $_ := set $resolved .name (omit . "name") -}}
+  {{- end -}}
+{{ toYaml $resolved }}
 {{- end -}}

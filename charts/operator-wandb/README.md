@@ -972,7 +972,9 @@ overrides remain available for custom listener configuration. Producer and worke
 must reach the same logical broker/topic; changing the worker alone does not
 redirect Trace. Without a shared or bundled broker, configure Trace's explicit
 KAFKA_BROKER_HOST too, including matching port/auth settings. Different listener
-addresses are allowed only when they route to that same logical broker.
+addresses are allowed only when they route to that same logical broker. Validation
+checks known bundled hostnames and password-list references; verify values resolved
+from runtime Secrets/ConfigMaps before enablement.
 
 Trace's `WEAVE_ENABLE_AGENT_SCORING` is true when this Go worker is installed or
 the existing Python agent-scoring worker is installed. Opting out of Go Tags does
