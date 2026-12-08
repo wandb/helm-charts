@@ -463,6 +463,18 @@ precedence over the copies seeded into those ConfigMaps. Explicit env entries
 (container, service and `global.extraEnv`/`global.env` values) still win over
 `envFrom`, so user-specified overrides are unaffected.
 
+## Weave Query Datadog service name
+
+Set `weave.env.WEAVE_ENABLE_DATADOG: "true"` to opt the Weave Query container
+into Datadog telemetry. The chart defaults `DD_SERVICE` and the pod's Datadog
+service label to `weave-python` and maps the legacy Flask, GraphQL, unnamed
+Python, and Requests span service names to that service. If you set a literal
+`DD_SERVICE` in the environment values, the label and mapping follow it.
+
+This does not set `DD_ENV` or `DD_PROFILING_ENABLED`. The image still requires
+both to be nonempty (use `DD_PROFILING_ENABLED: "false"` to leave profiling off)
+before starting through `ddtrace-run`.
+
 ## Console-owned custom CA certificates
 
 Helm renders `global.customCACerts` into `<release>-ca-certs` with keys such as
