@@ -941,7 +941,7 @@ is `agent-pulse-tag-scoring-worker` and offset reset defaults to `latest`;
 consumption with no saved offsets starts at the end; it is not a backfill.
 Select an image containing the Go worker's [optional SASL/PLAIN support](https://github.com/wandb/agent-lens/pull/1505)
 before using an authenticated broker. The worker reads its `KAFKA_CLIENT_USER`
-from the existing Kafka ConfigMap key `KAFKA_TAG_SCORING_CLIENT_USER`, and its
+from the existing Kafka ConfigMap key `KAFKA_CLIENT_USER`, and its
 `KAFKA_CLIENT_PASSWORD` from the existing Kafka password Secret (`global.kafka.passwordSecret` selects a custom name/key).
 A nonempty username enables SASL and requires a password; without a username,
 a password is unused and the existing unauthenticated Bufstream path is retained.
@@ -950,22 +950,18 @@ supported tenant-isolation setup: using a different consumer group alone does
 not isolate customer data. Provision a broker/topic boundary per installation;
 the default group is intended for that isolated-broker topology.
 
-For the tagging worker, the selected bundled client/external listener's protocol
-controls its default SASL username: `SASL_PLAINTEXT` uses the shared identity;
-`PLAINTEXT` leaves it empty. Hostname and port overrides select the listener too.
-A referenced password is unused when the username is empty. TLS/SCRAM are not
-enabled by this application change. The chart rejects unsupported protocols for
-known bundled endpoints; distinct external endpoints remain configurable.
-Protocol matching is case-insensitive. For multi-user Kafka, do not pass the
-broker Secret's comma-separated `client-passwords` list as one password. Supply
-a single-user password key through the shared application Secret or
-`env.KAFKA_CLIENT_PASSWORD`. A separate application Secret may use the same key
-name; validation identifies the broker list by both Secret name and key.
-Existing consumers keep their original shared credential behavior. The new
-worker-specific ConfigMap key disables SASL for a bundled plaintext listener
-without changing Gorilla's username/password. For external authenticated brokers
-when Kafka is not installed, supply the worker's explicit username and password
-references below. Unauthenticated Bufstream retains an empty worker identity.
+The worker reuses the generic Kafka ConfigMap and password Secret; it creates no
+Lens-specific Kafka configuration objects or keys. Bundled Kafka inherits the
+shared username. For a plaintext Kafka listener with a nonempty shared username,
+set `agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER: ""` explicitly to disable
+SASL for this worker. Unauthenticated Bufstream already has an empty shared username.
+TLS/SCRAM are not enabled by this application change. The chart rejects unsupported
+protocols for known bundled endpoints; distinct external endpoints remain configurable.
+For multi-user Kafka, do not pass the broker Secret's comma-separated
+`client-passwords` list as one password. Supply a single-user password key through
+the shared application Secret or `env.KAFKA_CLIENT_PASSWORD`. Validation identifies
+the broker list by both Secret name and key. Existing consumers keep their original
+shared credential behavior.
 For an external SASL broker, supply the worker's username through
 `agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER` and an appropriate password
 Secret reference through `env.KAFKA_CLIENT_PASSWORD` or the shared password Secret.

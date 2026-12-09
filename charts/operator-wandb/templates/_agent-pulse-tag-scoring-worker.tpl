@@ -15,7 +15,7 @@
   valueFrom:
     configMapKeyRef:
       name: {{ printf "%s-kafka-configmap" .Release.Name | quote }}
-      key: KAFKA_TAG_SCORING_CLIENT_USER
+      key: KAFKA_CLIENT_USER
 - name: KAFKA_CLIENT_PASSWORD
   valueFrom:
     secretKeyRef:
@@ -54,7 +54,7 @@
 {{ toYaml $resolved }}
 {{- end -}}
 
-{{/* Apply the same explicit host/port overrides in validation and default SASL selection. */}}
+{{/* Apply the same explicit host/port overrides in broker validation. */}}
 {{- define "wandb.agentLensWorkerKafkaEndpoint" -}}
   {{- $endpoint := dict "host" (include "wandb.kafka.brokerHost" .root | trim) "port" (include "wandb.kafka.brokerPort" .root | trim) -}}
   {{- range $name, $field := dict "KAFKA_BROKER_HOST" "host" "KAFKA_BROKER_PORT" "port" -}}

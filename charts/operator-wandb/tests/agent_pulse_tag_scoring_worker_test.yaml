@@ -304,7 +304,7 @@ tests:
             valueFrom:
               configMapKeyRef:
                 name: customer-a-kafka-configmap
-                key: KAFKA_TAG_SCORING_CLIENT_USER
+                key: KAFKA_CLIENT_USER
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -326,10 +326,9 @@ tests:
       - equal:
           path: data.KAFKA_CLIENT_USER
           value: wandb
-      - equal:
+      - notExists:
           path: data.KAFKA_TAG_SCORING_CLIENT_USER
-          value: wandb
-  - it: omits the bundled username for a plaintext listener
+  - it: keeps the generic ConfigMap unchanged for a plaintext listener
     template: templates/kafka.yaml
     set:
       global.kafka.brokerHost: ""
@@ -339,9 +338,8 @@ tests:
       path: kind
       value: ConfigMap
     asserts:
-      - equal:
+      - notExists:
           path: data.KAFKA_TAG_SCORING_CLIENT_USER
-          value: ""
   - it: rejects a bundled TLS listener unsupported by the worker
     template: templates/agent-pulse-tag-scoring-worker-validation.yaml
     set:
@@ -495,9 +493,8 @@ tests:
       - equal:
           path: data.KAFKA_CLIENT_USER
           value: wandb
-      - equal:
+      - notExists:
           path: data.KAFKA_TAG_SCORING_CLIENT_USER
-          value: wandb
   - it: retains external credentials regardless of unused bundled plaintext listener
     template: templates/kafka.yaml
     set:
@@ -511,9 +508,8 @@ tests:
       - equal:
           path: data.KAFKA_CLIENT_USER
           value: external-user
-      - equal:
+      - notExists:
           path: data.KAFKA_TAG_SCORING_CLIENT_USER
-          value: external-user
   - it: accepts a worker endpoint override with an unused bundled TLS listener
     template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
     set:
@@ -933,7 +929,7 @@ tests:
           content:
             name: KAFKA_BROKER_PORT
             value: "9095"
-  - it: omits SASL identity on a plaintext external listener selected by shared port
+  - it: keeps generic credentials unchanged when selecting an external plaintext port
     template: templates/kafka.yaml
     set:
       kafka.install: true
@@ -946,13 +942,12 @@ tests:
       path: kind
       value: ConfigMap
     asserts:
-      - equal:
+      - notExists:
           path: data.KAFKA_TAG_SCORING_CLIENT_USER
-          value: ""
       - equal:
           path: data.KAFKA_CLIENT_USER
           value: wandb
-  - it: omits SASL identity on a plaintext external listener selected by worker port
+  - it: keeps generic credentials unchanged with a worker port override
     template: templates/kafka.yaml
     set:
       kafka.install: true
@@ -965,9 +960,8 @@ tests:
       path: kind
       value: ConfigMap
     asserts:
-      - equal:
+      - notExists:
           path: data.KAFKA_TAG_SCORING_CLIENT_USER
-          value: ""
       - equal:
           path: data.KAFKA_CLIENT_USER
           value: wandb
@@ -1035,7 +1029,7 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: agent-pulse-tag-scoring-worker supports bundled Kafka PLAINTEXT or SASL_PLAINTEXT listeners only
-  - it: leaves SASL disabled for an overridden plaintext Kafka Service fullname
+  - it: does not add a worker identity key for an overridden Kafka Service fullname
     template: templates/kafka.yaml
     set:
       kafka.install: true
@@ -1046,9 +1040,8 @@ tests:
       path: kind
       value: ConfigMap
     asserts:
-      - equal:
+      - notExists:
           path: data.KAFKA_TAG_SCORING_CLIENT_USER
-          value: ""
   - it: recognizes the configured Kafka cluster DNS domain
     template: templates/kafka.yaml
     set:
@@ -1060,6 +1053,36 @@ tests:
       path: kind
       value: ConfigMap
     asserts:
-      - equal:
+      - notExists:
           path: data.KAFKA_TAG_SCORING_CLIENT_USER
+
+  - it: allows explicitly disabling SASL while reusing a plaintext Kafka broker
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.listeners.client.protocol: PLAINTEXT
+      agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_USER
+            value: ""
+  - it: reuses the generic empty username for unauthenticated Bufstream
+    template: templates/kafka.yaml
+    set:
+      kafka.install: false
+      global.kafka.brokerHost: bufstream.bufstream.svc.cluster.local
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.KAFKA_BROKER_HOST
+          value: bufstream.bufstream.svc.cluster.local
+      - equal:
+          path: data.KAFKA_CLIENT_USER
           value: ""
+      - notExists:
+          path: data.KAFKA_TAG_SCORING_CLIENT_USER

@@ -134,16 +134,6 @@ pubsub:/{{ .Values.global.pubSub.project }}/{{ .Values.global.pubSub.filestreamT
   {{- end -}}
 {{- end -}}
 
-{{/* Scope default SASL identity to the worker's selected listener. */}}
-{{- define "wandb.kafka.tagScoringUser" -}}
-  {{- $workerEnv := include "wandb.agentLensExplicitContainerEnv" (dict "root" (index .Subcharts "agent-pulse-tag-scoring-worker") "container" "tag-scoring-worker") | fromYaml -}}
-  {{- $endpoint := include "wandb.agentLensWorkerKafkaEndpoint" (dict "root" . "env" $workerEnv) | fromYaml -}}
-  {{- $protocol := include "wandb.kafka.bundledListenerProtocol" (dict "root" . "host" $endpoint.host "port" $endpoint.port) -}}
-  {{- if ne $protocol "PLAINTEXT" -}}
-{{ include "wandb.kafka.user" . }}
-  {{- end -}}
-{{- end -}}
-
 {{/* Resolve the standard bundled Service listeners; runtime references remain opaque. */}}
 {{- define "wandb.kafka.bundledListenerProtocol" -}}
   {{- if .root.Values.kafka.install -}}
