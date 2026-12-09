@@ -1,0 +1,62 @@
+suite: Weave Query telemetry
+templates:
+  - charts/weave/templates/deployment.yaml
+tests:
+  - it: does not add a service name, label, or mapping by default
+    asserts:
+      - notExists:
+          path: spec.template.metadata.labels["tags.datadoghq.com/service"]
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE_MAPPING}
+          any: true
+  - it: sets a common service name and maps only the reported aliases when opted in
+    set:
+      weave.env.WEAVE_ENABLE_DATADOG: true
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["tags.datadoghq.com/service"]
+          value: weave-python
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE, value: weave-python}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE_MAPPING, value: "flask:weave-python,graphql:weave-python,unnamed-python-service:weave-python,requests:weave-python"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_PROFILING_ENABLED}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_ENV}
+          any: true
+  - it: matches an explicit service name and does not duplicate the env var
+    set:
+      global.extraEnv.WEAVE_ENABLE_DATADOG: "T"
+      weave.extraEnv.DD_SERVICE: custom-weave-query
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["tags.datadoghq.com/service"]
+          value: custom-weave-query
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "DD_SERVICE")].value
+          value: custom-weave-query
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE_MAPPING, value: "flask:custom-weave-query,graphql:custom-weave-query,unnamed-python-service:custom-weave-query,requests:custom-weave-query"}
+  - it: does not emit defaults when a local value disables inherited telemetry
+    set:
+      global.extraEnv.WEAVE_ENABLE_DATADOG: "true"
+      weave.env.WEAVE_ENABLE_DATADOG: "false"
+    asserts:
+      - notExists:
+          path: spec.template.metadata.labels["tags.datadoghq.com/service"]
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE_MAPPING}
+          any: true
