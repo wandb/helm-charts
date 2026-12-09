@@ -133,3 +133,31 @@ pubsub:/{{ .Values.global.pubSub.project }}/{{ .Values.global.pubSub.filestreamT
 {{ include "wandb.mysql" . }}
   {{- end -}}
 {{- end -}}
+
+{{/* Scope default SASL identity to the worker's selected listener. */}}
+{{- define "wandb.kafka.tagScoringUser" -}}
+  {{- $workerEnv := include "wandb.agentLensExplicitContainerEnv" (dict "root" (index .Subcharts "agent-pulse-tag-scoring-worker") "container" "tag-scoring-worker") | fromYaml -}}
+  {{- $endpoint := include "wandb.agentLensWorkerKafkaEndpoint" (dict "root" . "env" $workerEnv) | fromYaml -}}
+  {{- $protocol := include "wandb.kafka.bundledListenerProtocol" (dict "root" . "host" $endpoint.host "port" $endpoint.port) -}}
+  {{- if ne $protocol "PLAINTEXT" -}}
+{{ include "wandb.kafka.user" . }}
+  {{- end -}}
+{{- end -}}
+
+{{/* Resolve the standard bundled Service listeners; runtime references remain opaque. */}}
+{{- define "wandb.kafka.bundledListenerProtocol" -}}
+  {{- if .root.Values.kafka.install -}}
+    {{- $kafka := index .root.Subcharts "kafka" -}}
+    {{- $name := include "common.names.fullname" $kafka -}}
+    {{- $namespace := include "common.names.namespace" $kafka -}}
+    {{- $namespaced := printf "%s.%s" $name $namespace -}}
+    {{- $aliases := list $name $namespaced (printf "%s.svc" $namespaced) (printf "%s.svc.%s" $namespaced $kafka.Values.clusterDomain) -}}
+    {{- if has (trimSuffix "." .host) $aliases -}}
+      {{- if eq (toString .port) (toString $kafka.Values.service.ports.client) -}}
+{{ upper $kafka.Values.listeners.client.protocol }}
+      {{- else if and $kafka.Values.externalAccess.enabled (eq (toString .port) (toString $kafka.Values.service.ports.external)) -}}
+{{ upper $kafka.Values.listeners.external.protocol }}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
