@@ -955,13 +955,12 @@ Lens-specific Kafka configuration objects or keys. Bundled Kafka inherits the
 shared username. For a plaintext Kafka listener with a nonempty shared username,
 set `agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER: ""` explicitly to disable
 SASL for this worker. Unauthenticated Bufstream already has an empty shared username.
-TLS/SCRAM are not enabled by this application change. The chart rejects unsupported
-protocols for known bundled endpoints; distinct external endpoints remain configurable.
+Like the Trace worker, this application supports plaintext connections with optional
+SASL/PLAIN credentials; it does not expose Kafka TLS or SCRAM configuration.
 For multi-user Kafka, do not pass the broker Secret's comma-separated
 `client-passwords` list as one password. Supply a single-user password key through
-the shared application Secret or `env.KAFKA_CLIENT_PASSWORD`. Validation identifies
-the broker list by both Secret name and key. Existing consumers keep their original
-shared credential behavior.
+the shared application Secret or `env.KAFKA_CLIENT_PASSWORD`. Existing consumers
+keep their original shared credential behavior.
 For an external SASL broker, supply the worker's username through
 `agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER` and an appropriate password
 Secret reference through `env.KAFKA_CLIENT_PASSWORD` or the shared password Secret.
@@ -971,9 +970,10 @@ overrides remain available for custom listener configuration. Producer and worke
 must reach the same logical broker/topic; changing the worker alone does not
 redirect Trace. Without a shared or bundled broker, configure Trace's explicit
 KAFKA_BROKER_HOST too, including matching port/auth settings. Different listener
-addresses are allowed only when they route to that same logical broker. Validation
-checks known bundled hostnames and password-list references; verify values resolved
-from runtime Secrets/ConfigMaps before enablement.
+addresses are allowed only when they route to that same logical broker. As with
+Trace, the chart passes broker and credential settings through without inspecting
+listener protocols or password contents. Verify connectivity and authentication
+before enablement; application connection errors surface at runtime.
 
 Trace's `WEAVE_ENABLE_AGENT_SCORING` is true when this Go worker is installed or
 the existing Python agent-scoring worker is installed. Opting out of Go Tags does

@@ -32,36 +32,3 @@
   value: {{ .Values.maxConcurrentInferenceRequests | quote }}
 {{ include "wandb.weaveTraceClickhouseEnvs" . }}
 {{- end -}}
-
-{{/* Match wandb-base.containers explicit env precedence for broker/auth validation. */}}
-{{- define "wandb.agentLensExplicitContainerEnv" -}}
-  {{- $root := .root -}}
-  {{- $values := $root.Values -}}
-  {{- $optOut := dig "env" false (default dict $values.globalOptOut) -}}
-  {{- if kindIs "string" $optOut -}}
-    {{- $optOut = eq (tpl $optOut $root | trim | lower) "true" -}}
-  {{- end -}}
-  {{- $globalEnv := ternary dict (default dict $values.global.env) $optOut -}}
-  {{- $globalExtraEnv := ternary dict (default dict $values.global.extraEnv) $optOut -}}
-  {{- $containerEnv := default dict (dig .container "env" dict $values.containers) -}}
-  {{- $env := merge (deepCopy $containerEnv) (default dict $values.env) (default dict $values.extraEnv) $globalEnv $globalExtraEnv -}}
-  {{- $sizing := include "wandb-base.sizingInfo" $root | fromYaml -}}
-  {{- $env = merge $env (default dict $sizing.env) -}}
-  {{- $resolved := dict -}}
-  {{- range (tpl (include "wandb-base.env" (dict "env" $env)) $root | fromYamlArray) -}}
-    {{- $_ := set $resolved .name (omit . "name") -}}
-  {{- end -}}
-{{ toYaml $resolved }}
-{{- end -}}
-
-{{/* Apply the same explicit host/port overrides in broker validation. */}}
-{{- define "wandb.agentLensWorkerKafkaEndpoint" -}}
-  {{- $endpoint := dict "host" (include "wandb.kafka.brokerHost" .root | trim) "port" (include "wandb.kafka.brokerPort" .root | trim) -}}
-  {{- range $name, $field := dict "KAFKA_BROKER_HOST" "host" "KAFKA_BROKER_PORT" "port" -}}
-    {{- if hasKey $.env $name -}}
-      {{- $value := get $.env $name -}}
-      {{- $_ := set $endpoint $field (default "" $value.value) -}}
-    {{- end -}}
-  {{- end -}}
-{{ toYaml $endpoint }}
-{{- end -}}
