@@ -800,8 +800,9 @@ the shared Lens logical database
 (default `agent_lens`). With `connectionSecret` set, its `database` key selects
 the database for both workloads and this Helm database value is ignored.
 Provision the selected database and grant the selected MySQL user access before enabling Lens; the chart does not create it or change migration ownership.
-Custom MySQL CAs use the existing mounts and verified TLS. Otherwise the loader
-uses `tls=preferred`, matching Gorilla's password-based connection configuration.
+Custom MySQL CAs use the existing mounts and Gorilla-compatible custom TLS
+(encrypted, without chain/hostname verification). Set `MYSQL_TLS_MODE=true` to
+require verification. Without a CA, the loader uses `tls=preferred`, matching Gorilla's password-based connection configuration.
 RDS IAM token authentication is not supported by Lens: installations using it must
 provide a password-based override.
 
@@ -810,10 +811,10 @@ an existing Secret with `host`, `port`, `user`, `password` and `database` keys.
 These map directly to `MYSQL_*` variables for every Lens service and replace
 Gorilla's connection settings entirely. Passwords are raw values; no URL encoding
 is needed. Optional `tlsMode` and `caCertPath` keys configure TLS for this connection.
-Use `tlsMode: "true"` for verified TLS with system roots, or supply a mounted PEM
-path through `caCertPath` for custom roots. The Secret does not mount that file;
-use the existing certificate/volume configuration. A CA mount alone does not enable
-TLS. Dedicated never emits `DATABASE_URL`; that format remains for SaaS compatibility.
+Use `tlsMode: "true"` for verified TLS with system roots plus any PEM referenced
+by `caCertPath`. Setting `caCertPath` without a mode selects Gorilla-compatible
+custom TLS. The Secret does not mount that file; use the existing certificate/volume
+configuration. Dedicated never emits `DATABASE_URL`; that format remains for SaaS compatibility.
 Per-service `connectionSecret` settings have moved to this umbrella setting.
 
 Changing connection settings does not copy existing Lens data. Prefer keeping
