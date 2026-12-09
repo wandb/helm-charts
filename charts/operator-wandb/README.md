@@ -994,11 +994,25 @@ access are available together. The current application requires W&B credentials
 and falls back to the QA inference host when its endpoint variable is unset;
 never supply credentials without an explicit, verified endpoint.
 
-Start with one pod and `maxConcurrentInferenceRequests: 16`; replicas multiply
-that per-process inference budget. The initial resource requests (100m CPU,
-256Mi memory) and limits (1 CPU, 1Gi memory) are QA starting values, not measured
-MI capacity. The 30-second termination grace follows the SaaS deployment;
-validate draining/replay with representative inference latency. Scaling remains
-configurable through the shared `wandb-base` replica/HPA settings, off by default.
-The worker has no qualified t-shirt sizing profile. This PR does not add sampling,
-change judging/retry behavior, alter migrations, or enable QA/customers.
+The worker follows the installation's `global.size`, with a service-level `size`
+override, using the same HPA pattern and replica ranges as `weave-trace-worker`:
+small 1–4, medium 1–6, large 2–10, xlarge 2–15 and xxlarge 2–20. CPU and memory
+utilization targets inherit the shared chart's 80% defaults. Explicit
+`autoscaling.horizontal` settings override the selected profile; set `enabled: false`
+and `replicaCount` for manual scaling. HPA is disabled in the no-size/testing fallback.
+
+Worker resource requests (100m CPU, 256Mi memory) and limits (1 CPU, 1Gi memory)
+are inherited through `sizing.default.resources`, with per-size and explicit resource
+overrides supported. These are initial Go-worker values, not measured MI capacity.
+With `maxConcurrentInferenceRequests: 16`, replicas multiply that per-process
+inference budget. Verify inference quotas before selecting replica bounds.
+
+The Trace producer keys `weave.score_agent_spans` messages by conversation ID,
+falling back to trace ID, and does not pin them to one partition. Provision and
+verify enough topic partitions for the intended active consumer count; extra pods
+cannot add partition parallelism, and one hot conversation remains on one partition.
+This chart does not create or resize the topic. The consumer group rebalances as
+pods join/leave. The 30-second termination grace follows SaaS; validate draining
+and replay with representative inference latency during Dedicated QA.
+This PR does not add sampling, change judging/retry behavior, alter migrations,
+or enable QA/customers.

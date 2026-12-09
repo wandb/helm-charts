@@ -41,6 +41,7 @@ for source in SOURCES:
     for template in ("deployment.yaml", "serviceaccount.yaml", "pdb.yaml"):
         assert f"{source}templates/{template}" in result.stdout, (source, template)
 assert f"{SOURCES[1]}templates/service.yaml" not in result.stdout
+assert f"{SOURCES[1]}templates/hpa.yaml" in result.stdout
 
 # Opting out removes all resources for that service, without opting out the other.
 for excluded, retained in ((0, 1), (1, 0)):
