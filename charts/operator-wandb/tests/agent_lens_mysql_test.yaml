@@ -1,12 +1,15 @@
 suite: Shared Agent Lens MySQL configuration
 templates:
   - charts/agent-pulse/templates/deployment.yaml
+  - charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
 release:
   name: customer-a
 set:
   agent-lens.install: true
   agent-pulse.image.tag: test-release
+  agent-pulse-tag-scoring-worker.image.tag: test-release
   weave-trace.install: true
+  global.kafka.brokerHost: kafka.example
 tests:
   - it: agent-pulse reuses Gorilla Secret references and the Lens logical database
     template: charts/agent-pulse/templates/deployment.yaml
@@ -135,6 +138,7 @@ tests:
   - it: agent-pulse rejects unsupported inherited IAM authentication
     template: charts/agent-pulse/templates/deployment.yaml
     set:
+      agent-pulse-tag-scoring-worker.install: false
       global.mysql.rdsIamAuth: true
     asserts:
       - failedTemplate:
@@ -142,7 +146,148 @@ tests:
   - it: agent-pulse rejects the obsolete per-service connection override
     template: charts/agent-pulse/templates/deployment.yaml
     set:
+      agent-pulse-tag-scoring-worker.install: false
       agent-pulse.connectionSecret: old-override
+    asserts:
+      - failedTemplate:
+          errorMessage: service connectionSecret has moved to global.mysql.agentLens.connectionSecret
+  - it: agent-pulse-tag-scoring-worker reuses Gorilla Secret references and the Lens logical database
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.mysql.fromSecret: existing-gorilla-mysql
+      global.mysql.agentLens.database: customer_lens
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_HOST
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: existing-gorilla-mysql
+                key: host
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_PORT
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: existing-gorilla-mysql
+                key: port
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_USER
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: existing-gorilla-mysql
+                key: user
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_PASSWORD
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: existing-gorilla-mysql
+                key: password
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_DATABASE
+            value: customer_lens
+  - it: agent-pulse-tag-scoring-worker uses only the complete Lens override even when Gorilla uses IAM
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.mysql.rdsIamAuth: true
+      global.mysql.agentLens.connectionSecret: separate-lens-mysql
+      global.mysql.fromSecret: inherited-gorilla-credentials
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_HOST
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: separate-lens-mysql
+                key: host
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_PORT
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: separate-lens-mysql
+                key: port
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_USER
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: separate-lens-mysql
+                key: user
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_PASSWORD
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: separate-lens-mysql
+                key: password
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_DATABASE
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: separate-lens-mysql
+                key: database
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_TLS_MODE
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: separate-lens-mysql
+                key: tlsMode
+                optional: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_CA_CERT_PATH
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: separate-lens-mysql
+                key: caCertPath
+                optional: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DATABASE_URL
+          any: true
+  - it: agent-pulse-tag-scoring-worker rejects unsupported inherited IAM authentication
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse.install: false
+      global.mysql.rdsIamAuth: true
+    asserts:
+      - failedTemplate:
+          errorMessage: Lens does not support MySQL RDS IAM authentication; set global.mysql.agentLens.connectionSecret to a password-based MySQL Secret
+  - it: agent-pulse-tag-scoring-worker rejects the obsolete per-service connection override
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse.install: false
+      agent-pulse-tag-scoring-worker.connectionSecret: old-override
     asserts:
       - failedTemplate:
           errorMessage: service connectionSecret has moved to global.mysql.agentLens.connectionSecret
@@ -181,6 +326,29 @@ tests:
               secretKeyRef:
                 name: existing-credentials
                 key: mysql-password
+  - it: mounts Gorilla custom MySQL CA for shared connections
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.mysql.caCert:
+        valueFrom:
+          secretKeyRef:
+            name: existing-mysql-ca
+            key: ca.pem
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_CA_CERT_PATH
+            value: /etc/ssl/certs/ca.pem
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: mysql-ca
+            secret:
+              secretName: existing-mysql-ca
+              items:
+                - key: ca.pem
+                  path: ca.pem
   - it: distinguishes Gorilla URL encoding from raw Lens Secret credentials
     template: charts/agent-pulse/templates/deployment.yaml
     asserts:
@@ -189,3 +357,13 @@ tests:
           content:
             name: MYSQL_CREDENTIALS_URL_ENCODED
             value: "true"
+  - it: keeps separate Lens credentials raw
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.mysql.agentLens.connectionSecret: separate-lens
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_CREDENTIALS_URL_ENCODED
+            value: "false"
