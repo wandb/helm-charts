@@ -787,14 +787,78 @@ The optional workload adds the Pulse
 API/UI process and a ClusterIP Service. It does not expose an ingress, install
 workers, create databases/users, or change the existing migration mechanism.
 
-Before using this chart with Pulse, select an Agent Lens image with support for Trace's
-`WF_CLICKHOUSE_*` connection settings and the existing `/traces` API base path.
+Before using this chart with Pulse, select an Agent Lens image with support for
+Trace's ClickHouse settings, the shared MySQL environment loader, and the `/traces` API base path.
 
-Set `agent-pulse.connectionSecret` to an existing Secret containing `DATABASE_URL`.
-Use a separate Lens database and user on the installation's MySQL server.
-Provision the database/user and deliver credentials before enabling Pulse.
-For MySQL TLS, the URL must enable verification (`tls=true`). CA mounts alone
-leave TLS disabled.
+Pulse uses the host, port, user, password and CA references in `global.mysql`.
+If Gorilla overrides these settings in its environment, move the connection
+to `global.mysql` or provide the Lens override Secret. Inherited credentials use Gorilla's URL-encoding convention and are
+decoded once by Lens; separate Lens override Secrets use raw credentials.
+For the inherited Gorilla connection, `global.mysql.agentLens.database` selects
+the shared Lens logical database
+(default `agent_lens`). With `connectionSecret` set, its `database` key selects
+the database for Pulse and takes precedence over this Helm value.
+Provision the selected database and grant the selected MySQL user access before enabling Lens; the chart does not create it or change migration ownership.
+Custom MySQL CAs use the existing mounts and Gorilla-compatible custom TLS
+(encrypted, without chain/hostname verification). Set `MYSQL_TLS_MODE=true` to
+require verification. Without a CA, the loader uses `tls=preferred`, matching Gorilla's password-based connection configuration.
+RDS IAM token authentication is not supported by Lens: installations using it must
+provide a password-based override.
+
+For a separate MySQL connection, set `global.mysql.agentLens.connectionSecret` to
+an existing Secret with `host`, `port`, `user`, `password` and `database` keys.
+These map directly to `MYSQL_*` variables for Pulse and replace
+Gorilla's connection settings entirely. Passwords are raw values; no URL encoding
+is needed. Optional `tlsMode` and `caCertPath` keys configure TLS for this connection.
+Use `tlsMode: "true"` for verified TLS with system roots plus any PEM referenced
+by `caCertPath`. Setting `caCertPath` without a mode selects Gorilla-compatible
+custom TLS. The Secret does not mount that file; use the existing certificate/volume
+configuration. Dedicated never emits `DATABASE_URL`; that format remains for SaaS compatibility.
+The old Pulse `connectionSecret` setting has moved to this umbrella setting.
+
+Changing connection settings does not copy existing Lens data. Prefer keeping
+an existing installation pointed at its current Lens database during this
+configuration migration. Before switching to a different server or logical
+database, the application/database owners must plan and complete a data cutover:
+
+- Back up the source and establish a tested restore path. Pause Lens writes and
+  workers for the final copy (or use an owner-approved replication/catch-up plan).
+- Copy the existing Lens schema and data, including migration metadata, using a
+  method supported by the source/target MySQL versions. Coordinate schema-version
+  compatibility with the application owners; provisioning an empty database or
+  running schema migrations alone does not transfer existing records.
+- Validate the destination's schema, records and application reads before
+  switching Pulse. Verify application writes after cutover
+  and retain the source and backups through the agreed rollback window.
+- If writes reach the new database, reconcile them before rolling back. Restoring
+  the old Secret/values alone would leave those newer writes behind.
+
+When upgrading from the old per-service connection Secret, remove any
+`DATABASE_URL` entry from `agent-pulse.env` and any Secret or ConfigMap
+used by `agent-pulse.envFrom` during the release update. A URL there
+takes precedence over the new settings.
+
+1. Select an image containing the shared MySQL loader before switching the chart
+   configuration. That image still accepts the old `DATABASE_URL` configuration.
+2. For a separate connection, have the existing secret-delivery owner populate
+   `host`, `port`, `user`, `password` and `database` in the target Secret **before**
+   changing the Helm values. Use the decoded URL components (raw password bytes),
+   with `port` set to `3306` if omitted from the old URL. If the old URL set
+   `tls=true`, set `tlsMode: "true"` in the new Secret to retain verification.
+   Set `caCertPath` and mount the CA if the connection requires one. Keep the
+   existing Secret keys, including `DATABASE_URL`, while old consumers or rollback
+   still require them. Adding the new keys to the same Secret is supported; if
+   creating a new Secret, retain the old Secret for rollback.
+3. Remove `agent-pulse.connectionSecret`, then set
+   `global.mysql.agentLens.connectionSecret` once to that prepared Secret.
+   Populate all required Secret fields before switching the Helm values together. The override's `database` key
+   selects the Pulse database.
+4. If adopting the shared Gorilla connection instead, leave the umbrella
+   `connectionSecret` empty, remove the old Pulse setting, and provision the
+   database selected by `global.mysql.agentLens.database` plus the shared user's
+   grants before switching. If the old URL required verified TLS, configure
+   a Lens override Secret with `tlsMode: "true"` to retain that requirement.
+   Preserve the old Secret and values for rollback.
 
 Pulse and Trace share ClickHouse settings from `global.clickhouse` or
 `global.olap.weaveTrace`, including Secret and ConfigMap references.
