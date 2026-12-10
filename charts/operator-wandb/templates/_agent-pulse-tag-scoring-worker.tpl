@@ -28,6 +28,9 @@
   value: {{ required "agent-pulse-tag-scoring-worker.kafka.consumerGroupID is required" .Values.kafka.consumerGroupID | quote }}
 - name: KAFKA_AUTO_OFFSET_RESET
   value: {{ .Values.kafka.autoOffsetReset | quote }}
+  {{/* Set an empty endpoint so the worker fails to start if none is configured. */}}
+- name: SERVERLESS_INFERENCE_BASE_URL
+  value: ""
 - name: SERVERLESS_INFERENCE_MAX_CONCURRENT_REQUESTS
   value: {{ .Values.maxConcurrentInferenceRequests | quote }}
 {{ include "wandb.weaveTraceClickhouseEnvs" . }}

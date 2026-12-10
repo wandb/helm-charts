@@ -981,8 +981,11 @@ not disable the Python worker's events. No separate Python worker is required fo
 Go tagging. This switches production on at rollout; it does not coordinate
 consumer readiness, so verify topic availability and initial offset behavior in QA.
 
-Inference configuration is intentionally not supplied by this packaging change.
-Use the existing `env` / `envFrom` extension points and coordinate with Michael's
+Set `agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL` to the
+inference URL or reference a required Secret key. If your install supplies the
+endpoint through `envFrom`, move it to `env` when you upgrade. The worker exits at
+startup if the explicit endpoint is empty. Use `env` or `envFrom` for the
+remaining inference settings and coordinate with Michael's
 [BYO inference chart contract](https://github.com/wandb/core/pull/64347) and
 [WB-43228](https://coreweave.atlassian.net/browse/WB-43228) before enablement.
 His follow-up owns inference-source/endpoint configuration. Project-based key
@@ -990,9 +993,7 @@ retrieval also requires agreed Gorilla service authentication and allowlist wiri
 this chart currently creates a service account with token automount disabled,
 matching Pulse. This is not an operational BYO integration yet. Do not enable a
 Dedicated pilot until the supported image, inference configuration and Gorilla
-access are available together. The current application requires W&B credentials
-and falls back to the QA inference host when its endpoint variable is unset;
-never supply credentials without an explicit, verified endpoint.
+access are available together. The current application requires W&B credentials.
 
 The worker follows the installation's `global.size`, with a service-level `size`
 override, using the same HPA pattern and replica ranges as `weave-trace-worker`:
