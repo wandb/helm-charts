@@ -907,3 +907,14 @@ validation rather than treating the initial baseline as a capacity guarantee.
 `APP_ENV=production` is temporarily retained for image-only rollbacks to binaries
 predating wandb/agent-lens#1449. New binaries ignore it. Remove this compatibility
 setting after those images are no longer rollback targets.
+
+## Agent Pulse tag scoring worker on Dedicated
+
+The chart packages the tag worker with installation disabled. The existing
+Lens switch can still enable Pulse while the worker waits for Trace to publish
+completed-turn events.
+
+The worker uses the Pulse image and its CA entrypoint to run
+`/app/bin/tag-scoring-worker` as a non-root user with a writable `/tmp`.
+It reuses Pulse's Lens MySQL and Trace ClickHouse settings. The process
+accepts inference configuration through `env` or `envFrom`.
