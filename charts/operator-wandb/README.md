@@ -987,9 +987,25 @@ image can select a default endpoint outside the installation. Keep the worker
 opted out until it has a compatible image, an explicit inference endpoint and
 working database and broker connections.
 
-Start with one pod and `maxConcurrentInferenceRequests: 16`; replicas multiply
-that per-process inference budget. The initial resource requests (100m CPU,
-256Mi memory) and limits (1 CPU, 1Gi memory) are initial resource values. Verify that the worker drains or safely replays events within
-its 30-second termination grace. Scaling remains
-configurable through the shared `wandb-base` replica/HPA settings, off by default.
-Validate scaling limits against expected Kafka and inference capacity.
+The worker follows the installation's `global.size`, with a service-level `size`
+override, using the same HPA pattern and replica ranges as `weave-trace-worker`:
+small 1–4, medium 1–6, large 2–10, xlarge 2–15 and xxlarge 2–20. CPU and memory
+utilization targets inherit the shared chart's 80% defaults. Explicit
+`autoscaling.horizontal` settings override the selected profile. For manual scaling,
+set `agent-pulse-tag-scoring-worker.autoscaling.horizontal.enabled: false` and set
+`agent-pulse-tag-scoring-worker.replicaCount`. Without a size profile or an explicit
+override, autoscaling is disabled.
+
+Worker resource requests (100m CPU, 256Mi memory) and limits (1 CPU, 1Gi memory)
+are inherited through `sizing.default.resources`, with per-size and explicit resource
+overrides supported. Validate these starting values with the expected workload.
+With `maxConcurrentInferenceRequests: 16`, replicas multiply that per-process
+inference budget. Verify inference quotas before selecting replica bounds.
+
+The Trace producer keys `weave.score_agent_spans` messages by conversation ID,
+falling back to trace ID, and does not pin them to one partition. Provision and
+verify enough topic partitions for the intended active consumer count; extra pods
+cannot add partition parallelism, and one hot conversation remains on one partition.
+This chart does not create or resize the topic. The consumer group rebalances as
+pods join/leave. Use the 30-second termination grace to validate draining
+and replay with representative inference latency during Dedicated QA.
