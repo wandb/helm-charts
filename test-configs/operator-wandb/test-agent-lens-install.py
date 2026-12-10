@@ -68,3 +68,38 @@ for service in ("agent-pulse", "agent-pulse-tag-scoring-worker"):
         assert "must be false" in result.stderr, result.stderr
 
 print("Agent Lens master switch, service opt-outs and opt-in rejection passed")
+
+
+# Exercise endpoint validation through Helm's real dependency/rendering path.
+worker_settings = (
+    "agent-lens.install=true",
+    "agent-pulse.install=false",
+    "agent-pulse-tag-scoring-worker.image.tag=test-release",
+    "global.mysql.agentLens.connectionSecret=lens-connections",
+    "weave-trace.install=true",
+    "global.kafka.brokerHost=kafka.example",
+)
+endpoint = "agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL"
+credentials = "agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_WANDB_API_KEY=test-only-key"
+for endpoint_settings in (
+    (),  # Entirely absent.
+    (credentials,),  # Credentials must not activate the QA endpoint default.
+    (credentials, "agent-pulse-tag-scoring-worker.envFrom.lens-inference=secretRef"),
+    (f"{endpoint}=",),
+    (f"{endpoint}=   ",),
+    (f"{endpoint}=true",),
+    (f"{endpoint}.value=",),
+    (f"{endpoint}.valueFrom.secretKeyRef.name=lens-inference",),
+    (f"{endpoint}.valueFrom.secretKeyRef.key=endpoint",),
+    (
+        f"{endpoint}.valueFrom.secretKeyRef.name=lens-inference",
+        f"{endpoint}.valueFrom.secretKeyRef.key=endpoint",
+        f"{endpoint}.valueFrom.secretKeyRef.optional=true",
+    ),
+):
+    result = render(*worker_settings, *endpoint_settings)
+    assert result.returncode != 0, f"unsafe endpoint configuration rendered: {endpoint_settings}"
+    assert "inference" in result.stderr, result.stderr
+
+
+print("Missing, partial, blank and optional inference endpoint configurations are rejected")

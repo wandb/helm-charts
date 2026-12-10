@@ -868,12 +868,15 @@ ports use HTTP. The chart must not be used with an older image that only accepts
 Pulse requires either the bundled Trace workload and its Service to be enabled,
 or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
 service. Supplying ClickHouse credentials alone does not provide a Trace API.
-For an external Trace service, leave `weave-trace.install` disabled and set:
+For an external Trace service, leave `weave-trace.install` disabled and opt out of
+the tag-scoring worker, which requires Trace in the same Helm release:
 
 ```yaml
 agent-pulse:
   routing:
     traceBaseUrl: https://trace.customer.example/traces
+agent-pulse-tag-scoring-worker:
+  install: false
 ```
 
 The workload derives Gorilla and bundled Trace URLs using the installation's standard
@@ -981,18 +984,39 @@ not disable the Python worker's events. No separate Python worker is required fo
 Go tagging. This switches production on at rollout; it does not coordinate
 consumer readiness, so verify topic availability and initial offset behavior in QA.
 
-Inference configuration is intentionally not supplied by this packaging change.
-Use the existing `env` / `envFrom` extension points and coordinate with Michael's
-[BYO inference chart contract](https://github.com/wandb/core/pull/64347) and
-[WB-43228](https://coreweave.atlassian.net/browse/WB-43228) before enablement.
-His follow-up owns inference-source/endpoint configuration. Project-based key
-retrieval also requires agreed Gorilla service authentication and allowlist wiring;
-this chart currently creates a service account with token automount disabled,
-matching Pulse. This is not an operational BYO integration yet. Do not enable a
-Dedicated pilot until the supported image, inference configuration and Gorilla
-access are available together. The current application requires W&B credentials
-and falls back to the QA inference host when its endpoint variable is unset;
-never supply credentials without an explicit, verified endpoint.
+For CoreWeave Serverless, configure all four inference settings through the worker's
+existing `env` contract. The API key must belong to an MT-SaaS W&B/Forge identity
+with inference access and permission to use the specified MT-SaaS `entity/project`;
+the Dedicated installation's Gorilla key is not a substitute. Provision that identity,
+project, billing/access and Secret separately before enablement. The chart consumes
+an existing Secret and does not create or rotate inference keys.
+
+```yaml
+agent-pulse-tag-scoring-worker:
+  env:
+    SERVERLESS_INFERENCE_BASE_URL: https://api.inference.wandb.ai
+    SERVERLESS_INFERENCE_MODEL: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B
+    SERVERLESS_INFERENCE_WANDB_API_KEY:
+      valueFrom:
+        secretKeyRef:
+          name: agent-lens-inference
+          key: api-key
+    SERVERLESS_INFERENCE_BILLING_PROJECT:
+      valueFrom:
+        secretKeyRef:
+          name: agent-lens-inference
+          key: billing-project
+```
+
+Use a customer-specific key and project. The worker sends the key as an
+`Authorization: Bearer` header and the project as `OpenAI-Project`. No Secret values
+are read by Helm. The endpoint can also use a required `valueFrom.secretKeyRef`.
+The chart rejects a missing/blank endpoint or an optional endpoint reference to
+prevent the application's QA-host fallback. An endpoint supplied only through
+`envFrom` is rejected; other settings may still use `envFrom`. Kubernetes requires
+the referenced Secret keys before starting the container; the application validates
+the resolved credentials and project at startup. Verify access, billing and model
+availability before enabling a customer. BYO inference integration is separate.
 
 The worker follows the installation's `global.size`, with a service-level `size`
 override, using the same HPA pattern and replica ranges as `weave-trace-worker`:

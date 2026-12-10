@@ -16,7 +16,8 @@
     (dict "env" "MYSQL_TLS_MODE" "key" "tlsMode" "optional" true)
     (dict "env" "MYSQL_CA_CERT_PATH" "key" "caCertPath" "optional" true)
     }}
-      {{/* Clear a previous inline CR value, matching Gorilla's fromSecret path. */}}
+      {{/* Clear the previous inline value when an upgrade switches to a Secret.
+           Kubernetes rejects a nonempty value alongside valueFrom. */}}
 - name: {{ $field.env }}
   value: ""
   valueFrom:

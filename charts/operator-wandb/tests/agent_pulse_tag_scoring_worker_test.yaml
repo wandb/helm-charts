@@ -13,10 +13,81 @@ set:
   agent-lens.install: true
   agent-pulse.install: false
   agent-pulse-tag-scoring-worker.image.tag: test-release
+  agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL: https://inference.example/v1
   global.mysql.agentLens.connectionSecret: lens-connections
   global.kafka.brokerHost: kafka.example
   weave-trace.install: true
 tests:
+  - it: preserves the explicit inference URL literal
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BASE_URL
+            value: https://inference.example/v1
+  - it: wires Serverless model and customer credentials without exposing Secret values
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.env:
+        SERVERLESS_INFERENCE_BASE_URL: https://api.inference.wandb.ai
+        SERVERLESS_INFERENCE_MODEL: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B
+        SERVERLESS_INFERENCE_WANDB_API_KEY:
+          valueFrom:
+            secretKeyRef:
+              name: agent-lens-inference
+              key: api-key
+        SERVERLESS_INFERENCE_BILLING_PROJECT:
+          valueFrom:
+            secretKeyRef:
+              name: agent-lens-inference
+              key: billing-project
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BASE_URL
+            value: https://api.inference.wandb.ai
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_MODEL
+            value: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_WANDB_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: agent-lens-inference
+                key: api-key
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BILLING_PROJECT
+            valueFrom:
+              secretKeyRef:
+                name: agent-lens-inference
+                key: billing-project
+  - it: preserves an explicitly required endpoint Secret reference
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL:
+        valueFrom:
+          secretKeyRef:
+            name: lens-inference
+            key: endpoint
+            optional: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: lens-inference
+                key: endpoint
+                optional: false
   - it: runs the worker through the CA entrypoint with no HTTP probe
     template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
     set:
