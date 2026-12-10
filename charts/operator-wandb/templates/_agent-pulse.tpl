@@ -20,11 +20,10 @@
   value: {{ tpl $apiURL . | quote }}
 - name: WEAVE_CLIENT_BASE_URL
   value: {{ tpl (default (printf "http://%s-weave-trace:8722/traces" .Release.Name) .Values.routing.traceBaseUrl) . | quote }}
-  {{- range $key := list "DATABASE_URL" "CLICKHOUSE_URL" "CLICKHOUSE_USERNAME" "CLICKHOUSE_PASSWORD" }}
-- name: {{ $key }}
+- name: DATABASE_URL
   valueFrom:
     secretKeyRef:
       name: {{ $secret | quote }}
-      key: {{ $key }}
-  {{- end }}
+      key: DATABASE_URL
+{{ include "wandb.weaveTraceClickhouseEnvs" . }}
 {{- end -}}
