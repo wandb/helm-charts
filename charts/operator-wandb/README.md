@@ -768,7 +768,7 @@ Console ownership, lookups, or change Azure identity or ServiceAccount selection
 ## Agent Pulse on Dedicated
 
 `agent-lens.install` defaults to `false`. Set it to `true` to enable the Lens
-workloads available in this chart release (currently Pulse). Per-service install
+workloads available in this chart release (Pulse and the Go tag scoring worker). Per-service install
 settings are optional opt-outs: `agent-pulse.install: false` excludes Pulse.
 Omit the per-service setting to follow the master switch; `install: true` is not
 supported for individual Lens services, so it cannot bypass the master switch.
@@ -784,8 +784,7 @@ weave-trace:
 ```
 
 The optional workload adds the Pulse
-API/UI process and a ClusterIP Service. It does not expose an ingress, install
-workers, create databases/users, or change the existing migration mechanism.
+API/UI process and a ClusterIP Service. It does not expose an ingress, create databases/users, or change the existing migration mechanism.
 
 Before using this chart with Pulse, select an Agent Lens image with support for
 Trace's ClickHouse settings, the shared MySQL environment loader, and the `/traces` API base path.
@@ -910,11 +909,87 @@ setting after those images are no longer rollback targets.
 
 ## Agent Pulse tag scoring worker on Dedicated
 
-The chart packages the tag worker with installation disabled. The existing
-Lens switch can still enable Pulse while the worker waits for Trace to publish
-completed-turn events.
+`agent-pulse-tag-scoring-worker` follows the same `agent-lens.install` master
+switch as Pulse. Omit its `install` key to inherit the master switch, or set
+`agent-pulse-tag-scoring-worker.install: false` to exclude it. An existing Lens
+enrollment will include this new workload when it adopts this chart version;
+set the opt-out before upgrading if its prerequisites are not ready.
 
-The worker uses the Pulse image and its CA entrypoint to run
-`/app/bin/tag-scoring-worker` as a non-root user with a writable `/tmp`.
-It reuses Pulse's Lens MySQL and Trace ClickHouse settings. The process
-accepts inference configuration through `env` or `envFrom`.
+The worker uses the same `wandb/agent-pulse` image as the API, with
+`/usr/local/bin/wandb-entrypoint /app/bin/tag-scoring-worker`. Set its own approved
+`image.tag` or `image.digest` explicitly. MySQL uses the same
+`global.mysql.agentLens` configuration as Pulse. The two image pins
+must select compatible application releases. Mounted customer CAs, a writable
+`/tmp`, non-root execution, and the existing Secret reloader pattern are retained.
+There is no HTTP listener, Service, ingress or HTTP probe. Schema preparation is
+unchanged and remains an application-team prerequisite.
+
+The worker reads Lens MySQL tag definitions, reads turn context from Trace
+ClickHouse and stores the resulting tags.
+Use the existing Trace ClickHouse cluster and Lens logical MySQL database.
+The chart supplies the full `WF_CLICKHOUSE_*` connection from the same helper as
+Trace and Pulse, including the existing credential references. Select an image
+containing the Trace-compatible connection loader before adopting this chart.
+
+The worker requires `weave-trace.install: true` in the same Helm release and access to Kafka or Bufstream.
+The worker reads `KAFKA_BROKER_HOST` and `KAFKA_BROKER_PORT` from the existing
+`<release>-kafka-configmap`, so it uses the same broker as Trace. Configure
+`global.kafka.brokerHost` for an existing broker, or install the bundled Kafka or
+Bufstream chart. The fixed producer topic is `weave.score_agent_spans`.
+Provision/verify that topic before enabling. The worker-specific consumer group
+is `agent-pulse-tag-scoring-worker` and offset reset defaults to `latest`;
+`kafka.consumerGroupID` and `kafka.autoOffsetReset` are configurable. First
+consumption with no saved offsets starts at the end; it is not a backfill.
+Select a worker image with SASL/PLAIN support before using an authenticated broker. The worker reads its `KAFKA_CLIENT_USER`
+from the existing Kafka ConfigMap key `KAFKA_CLIENT_USER`, and its
+`KAFKA_CLIENT_PASSWORD` from the existing Kafka password Secret (`global.kafka.passwordSecret` selects a custom name/key).
+A nonempty username enables SASL and requires a password; without a username,
+a password is unused and the existing unauthenticated Bufstream path is retained.
+A shared broker carrying multiple installations' fixed scoring topic is not a
+supported tenant-isolation setup: using a different consumer group alone does
+not isolate customer data. Provision a broker/topic boundary per installation;
+the default group is intended for that isolated-broker topology.
+
+The worker reuses the generic Kafka ConfigMap and password Secret; it creates no
+Lens-specific Kafka configuration objects or keys. Bundled Kafka inherits the
+shared username. For a plaintext Kafka listener with a nonempty shared username,
+set `agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER: ""` explicitly to disable
+SASL for this worker. Unauthenticated Bufstream already has an empty shared username.
+Like the Trace worker, this application supports plaintext connections with optional
+SASL/PLAIN credentials; it does not expose Kafka TLS or SCRAM configuration.
+For multi-user Kafka, do not pass the broker Secret's comma-separated
+`client-passwords` list as one password. Supply a single-user password key through
+the shared application Secret or `env.KAFKA_CLIENT_PASSWORD`. Existing consumers
+keep their original shared credential behavior.
+For an external SASL broker, supply the worker's username through
+`agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER` and an appropriate password
+Secret reference through `env.KAFKA_CLIENT_PASSWORD` or the shared password Secret.
+Do not put password values in Helm values. Configure matching credentials on the
+Trace producer and any other consumers when using SASL. Existing worker env
+overrides remain available for custom listener configuration. Producer and worker
+must reach the same logical broker/topic; changing the worker alone does not
+redirect Trace. Without a shared or bundled broker, configure Trace's explicit
+KAFKA_BROKER_HOST too, including matching port/auth settings. Different listener
+addresses are allowed only when they route to that same logical broker. As with
+Trace, the chart passes broker and credential settings through without inspecting
+listener protocols or password contents. Verify connectivity and authentication
+before enablement; application connection errors surface at runtime.
+
+Trace's `WEAVE_ENABLE_AGENT_SCORING` is true when this Go worker is installed or
+the existing Python agent-scoring worker is installed. Opting out of Go Tags does
+not disable the Python worker's events. No separate Python worker is required for
+Go tagging. Trace can start publishing before the worker starts consuming. Verify that the topic exists
+and confirm the expected starting offset before enablement.
+
+Set and verify `SERVERLESS_INFERENCE_BASE_URL` before providing inference
+credentials through `env` or `envFrom`. If the endpoint is absent, the worker
+image can select a default endpoint outside the installation. Keep the worker
+opted out until it has a compatible image, an explicit inference endpoint and
+working database and broker connections.
+
+Start with one pod and `maxConcurrentInferenceRequests: 16`; replicas multiply
+that per-process inference budget. The initial resource requests (100m CPU,
+256Mi memory) and limits (1 CPU, 1Gi memory) are initial resource values. Verify that the worker drains or safely replays events within
+its 30-second termination grace. Scaling remains
+configurable through the shared `wandb-base` replica/HPA settings, off by default.
+Validate scaling limits against expected Kafka and inference capacity.

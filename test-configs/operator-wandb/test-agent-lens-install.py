@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise real Helm dependency selection, including removal of all Pulse resources."""
+"""Exercise real Helm dependency selection, including removal of all Lens resources."""
 
 from pathlib import Path
 import subprocess
@@ -7,8 +7,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "charts/operator-wandb"
-SOURCE = "# Source: operator-wandb/charts/agent-pulse/"
-WORKER_SOURCE = "# Source: operator-wandb/charts/agent-pulse-tag-scoring-worker/"
+SOURCES = [f"# Source: operator-wandb/charts/{service}/" for service in ("agent-pulse", "agent-pulse-tag-scoring-worker")]
 
 
 def render(*settings: str) -> subprocess.CompletedProcess[str]:
@@ -21,24 +20,43 @@ def render(*settings: str) -> subprocess.CompletedProcess[str]:
 for settings in (
     (),
     ("agent-lens.install=false",),
-    ("agent-lens.install=true", "agent-pulse.install=false"),
+    ("agent-lens.install=true", "agent-pulse.install=false", "agent-pulse-tag-scoring-worker.install=false"),
     ("agent-lens.install=false", "agent-pulse.install=false"),
 ):
     result = render(*settings)
     assert result.returncode == 0, result.stderr
-    assert SOURCE not in result.stdout, settings
-    assert WORKER_SOURCE not in result.stdout, settings
+    assert all(source not in result.stdout for source in SOURCES), settings
 
 result = render(
     "agent-lens.install=true",
     "agent-pulse.image.tag=test-release",
     "global.mysql.agentLens.connectionSecret=lens-connections",
     "weave-trace.install=true",
+    "global.kafka.brokerHost=kafka.example",
+    "agent-pulse-tag-scoring-worker.image.tag=test-release",
+    "agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL=https://inference.example/v1",
 )
 assert result.returncode == 0, result.stderr
-assert WORKER_SOURCE not in result.stdout
-for template in ("deployment.yaml", "service.yaml", "serviceaccount.yaml", "pdb.yaml"):
-    assert f"{SOURCE}templates/{template}" in result.stdout, template
+for source in SOURCES:
+    for template in ("deployment.yaml", "serviceaccount.yaml", "pdb.yaml"):
+        assert f"{source}templates/{template}" in result.stdout, (source, template)
+assert f"{SOURCES[1]}templates/service.yaml" not in result.stdout
+
+# Opting out removes all resources for that service, without opting out the other.
+for excluded, retained in ((0, 1), (1, 0)):
+    opted_out = render(
+        "agent-lens.install=true",
+        f"{('agent-pulse', 'agent-pulse-tag-scoring-worker')[excluded]}.install=false",
+        "agent-pulse.image.tag=test-release",
+        "global.mysql.agentLens.connectionSecret=lens-connections",
+        "weave-trace.install=true",
+        "global.kafka.brokerHost=kafka.example",
+        "agent-pulse-tag-scoring-worker.image.tag=test-release",
+        "agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL=https://inference.example/v1",
+    )
+    assert opted_out.returncode == 0, opted_out.stderr
+    assert SOURCES[excluded] not in opted_out.stdout
+    assert SOURCES[retained] in opted_out.stdout
 
 # Helm uses the first matching condition, rather than AND-ing conditions.
 # Reject per-service opt-ins so they cannot override the Lens master switch.
@@ -51,4 +69,4 @@ for enabled in ("true", "false"):
     assert result.returncode != 0, "per-service opt-in must be rejected"
     assert "must be false" in result.stderr, result.stderr
 
-print("Agent Lens master switch, disabled tag worker and opt-in rejection passed")
+print("Agent Lens master switch, service opt-outs and opt-in rejection passed")
