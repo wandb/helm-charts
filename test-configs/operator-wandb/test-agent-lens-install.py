@@ -8,6 +8,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "charts/operator-wandb"
 SOURCE = "# Source: operator-wandb/charts/agent-pulse/"
+WORKER_SOURCE = "# Source: operator-wandb/charts/agent-pulse-tag-scoring-worker/"
 
 
 def render(*settings: str) -> subprocess.CompletedProcess[str]:
@@ -26,6 +27,7 @@ for settings in (
     result = render(*settings)
     assert result.returncode == 0, result.stderr
     assert SOURCE not in result.stdout, settings
+    assert WORKER_SOURCE not in result.stdout, settings
 
 result = render(
     "agent-lens.install=true",
@@ -34,6 +36,7 @@ result = render(
     "weave-trace.install=true",
 )
 assert result.returncode == 0, result.stderr
+assert WORKER_SOURCE not in result.stdout
 for template in ("deployment.yaml", "service.yaml", "serviceaccount.yaml", "pdb.yaml"):
     assert f"{SOURCE}templates/{template}" in result.stdout, template
 
@@ -44,4 +47,8 @@ for enabled in ("true", "false"):
     assert result.returncode != 0, "per-service opt-in must be rejected"
     assert "must be false" in result.stderr, result.stderr
 
-print("Agent Lens master switch, Pulse opt-out and opt-in rejection passed")
+    result = render(f"agent-lens.install={enabled}", "agent-pulse-tag-scoring-worker.install=true")
+    assert result.returncode != 0, "per-service opt-in must be rejected"
+    assert "must be false" in result.stderr, result.stderr
+
+print("Agent Lens master switch, disabled tag worker and opt-in rejection passed")
