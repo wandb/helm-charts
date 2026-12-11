@@ -787,16 +787,20 @@ The optional workload adds the Pulse
 API/UI process and a ClusterIP Service. It does not expose an ingress, install
 workers, create databases/users, or change the existing migration mechanism.
 
-Before enabling it, supply an approved Agent Lens image tag/digest containing
-the [upstream base-path fix](https://github.com/wandb/agent-lens/pull/1495)
-and `agent-pulse.connectionSecret`. The fix is required for Trace endpoints
-served under `/traces`, including the bundled Trace service. The existing Kubernetes Secret must contain
-`DATABASE_URL`, `CLICKHOUSE_URL`, `CLICKHOUSE_USERNAME` and `CLICKHOUSE_PASSWORD`.
-Use a separate Lens database and user on the installation's MySQL server;
-use the same Trace ClickHouse cluster, with its HTTP(S) endpoint. Provision the
-database/user and deliver credentials before enabling Pulse. For MySQL TLS, the
-URL must enable verification (`tls=true`); CA mounts do not turn TLS on. The current application still has hardcoded `weave_trace_db`
-queries; custom database names are not currently supported.
+Before enabling it, supply an approved Agent Lens image containing the base-path
+fix and the Trace-compatible ClickHouse loader (wandb/agent-lens#1525).
+`agent-pulse.connectionSecret` remains required for its `DATABASE_URL` key;
+ClickHouse no longer reads credentials from that Secret.
+Use a separate Lens MySQL database/user and prepare its schema before enabling
+Pulse. MySQL TLS is configured through the URL; mounted CAs do not enable it.
+
+ClickHouse reuses the complete `WF_CLICKHOUSE_*` configuration selected for Trace,
+including existing Secret/ConfigMap references; no separate Lens ClickHouse Secret
+or ConfigMap is created. This includes the resolved database name, so custom Trace
+database names are supported. The selected image must support
+`WF_CLICKHOUSE_HOST/PORT/USER/PASS/DATABASE`. Port 8443 enables HTTPS, matching
+Trace; other ports use HTTP. An older image that only accepts `CLICKHOUSE_URL`
+cannot use this configuration.
 
 Pulse requires either the bundled Trace workload and its Service to be enabled,
 or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
