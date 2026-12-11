@@ -1019,11 +1019,18 @@ the referenced Secret keys before starting the container; the application valida
 the resolved credentials and project at startup. Verify access, billing and model
 availability before enabling a customer. BYO inference integration is separate.
 
-The worker initially runs one replica with requests of 100m CPU/256Mi memory and
-limits of 1 CPU/1Gi memory. Override `replicaCount` and `resources` as needed.
-Horizontal autoscaling is disabled by default; the shared
-`autoscaling.horizontal` settings allow explicit configuration. These initial
-values require Dedicated QA capacity validation.
+The worker follows the installation's `global.size`, with a service-level `size`
+override, using the same HPA pattern and replica ranges as `weave-trace-worker`:
+small 1–4, medium 1–6, large 2–10, xlarge 2–15 and xxlarge 2–20. CPU and memory
+utilization targets inherit the shared chart's 80% defaults. Explicit
+`autoscaling.horizontal` settings override the selected profile; set `enabled: false`
+and `replicaCount` for manual scaling. HPA is disabled in the no-size/testing fallback.
+
+Worker resource requests (100m CPU, 256Mi memory) and limits (1 CPU, 1Gi memory)
+are inherited through `sizing.default.resources`, with per-size and explicit resource
+overrides supported. These are initial Go-worker values, not measured MI capacity.
+With `maxConcurrentInferenceRequests: 16`, replicas multiply that per-process
+inference budget. Verify inference quotas before selecting replica bounds.
 
 The Trace producer keys `weave.score_agent_spans` messages by conversation ID,
 falling back to trace ID, and does not pin them to one partition. Provision and
