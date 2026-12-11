@@ -341,6 +341,41 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+  - it: preserves worker resources with the installation testing size
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.size: testing
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+  - it: preserves memory when the worker overrides the installation size to testing
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.size: large
+      agent-pulse-tag-scoring-worker.size: testing
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 256Mi
+  - it: honors explicit memory over the testing profile
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.size: testing
+      agent-pulse-tag-scoring-worker.resources.requests.memory: 512Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 512Mi
   - it: keeps the no-size worker resources
     template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
     set:
