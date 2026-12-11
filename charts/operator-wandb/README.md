@@ -787,20 +787,81 @@ The optional workload adds the Pulse
 API/UI process and a ClusterIP Service. It does not expose an ingress, install
 workers, create databases/users, or change the existing migration mechanism.
 
-Before enabling it, supply an approved Agent Lens image containing the base-path
-fix and the Trace-compatible ClickHouse loader (wandb/agent-lens#1525).
-`agent-pulse.connectionSecret` remains required for its `DATABASE_URL` key;
-ClickHouse no longer reads credentials from that Secret.
-Use a separate Lens MySQL database/user and prepare its schema before enabling
-Pulse. MySQL TLS is configured through the URL; mounted CAs do not enable it.
+Before enabling it, select an approved Agent Lens image containing the base-path
+fix, Trace-compatible ClickHouse loader and shared MySQL environment loader
+(wandb/agent-lens#1586). Preserve an image compatible with both connection contracts.
+
+All Lens services reuse Gorilla's MySQL host, port, user, password and CA references
+by default. Inherited credentials use Gorilla's URL-encoding convention and are
+decoded once by Lens; separate Lens override Secrets use raw credentials.
+For the inherited Gorilla connection, `global.mysql.agentLens.database` selects
+the shared Lens logical database
+(default `agent_lens`). With `connectionSecret` set, its `database` key selects
+the database for all Lens services and this Helm database value is ignored.
+Provision the selected database and grant the selected MySQL user access before enabling Lens; the chart does not create it or change migration ownership.
+Custom MySQL CAs use the existing mounts and Gorilla-compatible custom TLS
+(encrypted, without chain/hostname verification). Set `MYSQL_TLS_MODE=true` to
+require verification. Without a CA, the loader uses `tls=preferred`, matching Gorilla's password-based connection configuration.
+RDS IAM token authentication is not supported by Lens: installations using it must
+provide a password-based override.
+
+For a separate MySQL connection, set `global.mysql.agentLens.connectionSecret` to
+an existing Secret with `host`, `port`, `user`, `password` and `database` keys.
+These map directly to `MYSQL_*` variables for every Lens service and replace
+Gorilla's connection settings entirely. Passwords are raw values; no URL encoding
+is needed. Optional `tlsMode` and `caCertPath` keys configure TLS for this connection.
+Use `tlsMode: "true"` for verified TLS with system roots plus any PEM referenced
+by `caCertPath`. Setting `caCertPath` without a mode selects Gorilla-compatible
+custom TLS. The Secret does not mount that file; use the existing certificate/volume
+configuration. Dedicated never emits `DATABASE_URL`; that format remains for SaaS compatibility.
+Per-service `connectionSecret` settings have moved to this umbrella setting.
+
+Changing connection settings does not copy existing Lens data. Prefer keeping
+an existing installation pointed at its current Lens database during this
+configuration migration. Before switching to a different server or logical
+database, the application/database owners must plan and complete a data cutover:
+
+- Back up the source and establish a tested restore path. Pause Lens writes and
+  workers for the final copy (or use an owner-approved replication/catch-up plan).
+- Copy the existing Lens schema and data, including migration metadata, using a
+  method supported by the source/target MySQL versions. Coordinate schema-version
+  compatibility with the application owners; provisioning an empty database or
+  running schema migrations alone does not transfer existing records.
+- Validate the destination's schema, records and application reads before
+  switching all Lens services together. Verify application writes after cutover
+  and retain the source and backups through the agreed rollback window.
+- If writes reach the new database, reconcile them before rolling back. Restoring
+  the old Secret/values alone would leave those newer writes behind.
+
+When upgrading from the old per-service connection Secret:
+
+1. Select an image containing the shared MySQL loader before switching the chart
+   configuration. That image still accepts the old `DATABASE_URL` configuration.
+2. For a separate connection, have the existing secret-delivery owner populate
+   `host`, `port`, `user`, `password` and `database` in the target Secret **before**
+   changing the Helm values. Use the decoded URL components (raw password bytes),
+   with `port` set to `3306` if omitted from the old URL. Review TLS settings and
+   supply `tlsMode`/`caCertPath` and the required CA mount where needed. Keep the
+   existing Secret keys, including `DATABASE_URL`, while old consumers or rollback
+   still require them. Adding the new keys to the same Secret is supported; if
+   creating a new Secret, retain the old Secret for rollback.
+3. Remove `agent-pulse.connectionSecret`, then set
+   `global.mysql.agentLens.connectionSecret` once to that prepared Secret.
+   Renaming the Helm value alone is insufficient: a Secret containing only
+   `DATABASE_URL` cannot start the new workloads. The override's `database` key
+   selects the logical database for every Lens service.
+4. If adopting the shared Gorilla connection instead, leave the umbrella
+   `connectionSecret` empty, remove the old per-service values, and provision the
+   database selected by `global.mysql.agentLens.database` plus the shared user's
+   grants before switching. Preserve the old Secret and values for rollback.
 
 ClickHouse reuses the complete `WF_CLICKHOUSE_*` configuration selected for Trace,
 including existing Secret/ConfigMap references; no separate Lens ClickHouse Secret
-or ConfigMap is created. This includes the resolved database name, so custom Trace
-database names are supported. The selected image must support
-`WF_CLICKHOUSE_HOST/PORT/USER/PASS/DATABASE`. Port 8443 enables HTTPS, matching
-Trace; other ports use HTTP. An older image that only accepts `CLICKHOUSE_URL`
-cannot use this configuration.
+or ConfigMap is created.
+The selected image must support Trace's `WF_CLICKHOUSE_HOST/PORT/USER/PASS/DATABASE`
+connection contract. The Go app enables HTTPS on port 8443, matching Trace; other
+ports use HTTP. The chart must not be used with an older image that only accepts
+`CLICKHOUSE_URL` and separate username/password variables.
 
 Pulse requires either the bundled Trace workload and its Service to be enabled,
 or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
