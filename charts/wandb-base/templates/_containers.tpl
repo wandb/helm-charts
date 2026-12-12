@@ -55,10 +55,16 @@
         {{- $sizingInfo := fromYaml (include "wandb-base.sizingInfo" $.root) -}}
         {{/* Apply resources from lowest to highest precedence, preserving null
              removal markers until all defaults and overrides have been merged. */}}
-        {{- $resources := mergeOverwrite
-        (deepCopy (default dict $sizingInfo.resources))
-        (deepCopy (default dict $.root.Values.resources))
-        (deepCopy (default dict $containerSource.resources)) -}}
+        {{- $resources := dict -}}
+        {{- range $layer := list (dict "resources" $sizingInfo.resources) $.root.Values $containerSource -}}
+          {{- if hasKey $layer "resources" -}}
+            {{- if kindIs "invalid" $layer.resources -}}
+              {{- $resources = dict -}}
+            {{- else -}}
+              {{- $resources = mergeOverwrite $resources (deepCopy $layer.resources) -}}
+            {{- end -}}
+          {{- end -}}
+        {{- end -}}
         {{- range $resourceType, $quantities := $resources -}}
           {{- if kindIs "invalid" $quantities -}}
             {{- $_ := unset $resources $resourceType -}}

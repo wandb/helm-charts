@@ -2,6 +2,7 @@
 """Exercise real Helm dependency selection, including removal of all Lens resources."""
 
 from pathlib import Path
+import re
 import subprocess
 
 
@@ -10,8 +11,10 @@ CHART = ROOT / "charts/operator-wandb"
 SOURCES = [f"# Source: operator-wandb/charts/{service}/" for service in ("agent-pulse", "agent-pulse-tag-scoring-worker")]
 
 
-def render(*settings: str) -> subprocess.CompletedProcess[str]:
+def render(*settings: str, values_file: Path | None = None) -> subprocess.CompletedProcess[str]:
     command = ["helm", "template", "customer-a", str(CHART), "--namespace", "default"]
+    if values_file is not None:
+        command.extend(["--values", str(values_file)])
     for setting in settings:
         command.extend(["--set", setting])
     return subprocess.run(command, text=True, capture_output=True)
@@ -141,3 +144,18 @@ assert result.returncode != 0, "container endpoint overrides must use service-le
 assert "agent-pulse-tag-scoring-worker.env only" in result.stderr, result.stderr
 
 print("Container overrides cannot bypass service-level inference URL validation")
+
+# A values-file null must survive both parent and subchart coalescing.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-null-resources.yaml",
+)
+assert result.returncode == 0, result.stderr
+worker_deployment = next(
+    document for document in result.stdout.split("\n---\n")
+    if f"{SOURCES[1]}templates/deployment.yaml" in document
+)
+assert not re.search(r"^\s+resources:", worker_deployment, re.MULTILINE), worker_deployment
+print("Whole-map null resource override survives parent-chart coalescing")
