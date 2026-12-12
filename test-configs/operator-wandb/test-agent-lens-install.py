@@ -30,7 +30,7 @@ for settings in (
 result = render(
     "agent-lens.install=true",
     "agent-pulse.image.tag=test-release",
-    "agent-pulse.connectionSecret=lens-connections",
+    "global.mysql.agentLens.connectionSecret=lens-connections",
     "weave-trace.install=true",
 )
 assert result.returncode == 0, result.stderr
