@@ -2,6 +2,7 @@
 """Exercise real Helm dependency selection, including removal of all Lens resources."""
 
 from pathlib import Path
+import re
 import subprocess
 
 
@@ -10,8 +11,10 @@ CHART = ROOT / "charts/operator-wandb"
 SOURCES = [f"# Source: operator-wandb/charts/{service}/" for service in ("agent-pulse", "agent-pulse-tag-scoring-worker")]
 
 
-def render(*settings: str) -> subprocess.CompletedProcess[str]:
+def render(*settings: str, values_file: Path | None = None) -> subprocess.CompletedProcess[str]:
     command = ["helm", "template", "customer-a", str(CHART), "--namespace", "default"]
+    if values_file is not None:
+        command.extend(["--values", str(values_file)])
     for setting in settings:
         command.extend(["--set", setting])
     return subprocess.run(command, text=True, capture_output=True)
@@ -41,7 +44,7 @@ for source in SOURCES:
     for template in ("deployment.yaml", "serviceaccount.yaml", "pdb.yaml"):
         assert f"{source}templates/{template}" in result.stdout, (source, template)
 assert f"{SOURCES[1]}templates/service.yaml" not in result.stdout
-assert f"{SOURCES[1]}templates/hpa.yaml" not in result.stdout
+assert f"{SOURCES[1]}templates/hpa.yaml" in result.stdout
 
 # Opting out removes all resources for that service, without opting out the other.
 for excluded, retained in ((0, 1), (1, 0)):
@@ -103,3 +106,19 @@ for endpoint_settings in (
 
 
 print("Missing, partial, blank and optional inference endpoint configurations are rejected")
+
+
+# A values-file null must survive both parent and subchart coalescing.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-null-resources.yaml",
+)
+assert result.returncode == 0, result.stderr
+worker_deployment = next(
+    document for document in result.stdout.split("\n---\n")
+    if f"{SOURCES[1]}templates/deployment.yaml" in document
+)
+assert not re.search(r"^\s+resources:", worker_deployment, re.MULTILINE), worker_deployment
+print("Whole-map null resource override survives parent-chart coalescing")
