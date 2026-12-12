@@ -319,7 +319,6 @@ tests:
               memory: 2Gi
             limits:
               cpu: '1'
-              memory: null
   - it: retains the default CPU limit with an explicit memory limit
     template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
     set:
@@ -431,3 +430,32 @@ tests:
             limits:
               cpu: '1'
               memory: 1Gi
+  - it: honors both requests and limits from the selected profile
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.size: large
+      agent-pulse-tag-scoring-worker.sizing.large.resources.requests.memory: 2Gi
+      agent-pulse-tag-scoring-worker.sizing.large.resources.limits.memory: 3Gi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 2Gi
+            limits:
+              cpu: '1'
+              memory: 3Gi
+  - it: lets a container remove a profile memory limit without restoring a fallback
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.size: large
+      agent-pulse-tag-scoring-worker.sizing.large.resources.requests.memory: 2Gi
+      agent-pulse-tag-scoring-worker.sizing.large.resources.limits.memory: 3Gi
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.limits.memory: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 2Gi
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits.memory
