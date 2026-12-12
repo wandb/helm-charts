@@ -152,6 +152,15 @@ result = render(
     "global.size=large",
     values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-null-resources.yaml",
 )
+assert result.returncode != 0, "request-less utilization HPA must be rejected"
+assert "HPA requires a positive cpu request" in result.stderr, result.stderr
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.autoscaling.horizontal.enabled=false",
+    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-null-resources.yaml",
+)
 assert result.returncode == 0, result.stderr
 worker_deployment = next(
     document for document in result.stdout.split("\n---\n")
@@ -159,3 +168,105 @@ worker_deployment = next(
 )
 assert not re.search(r"^\s+resources:", worker_deployment, re.MULTILINE), worker_deployment
 print("Whole-map null resource override survives parent-chart coalescing")
+
+
+# Removing a utilization denominator must fail, including explicitly zero requests.
+for metric, quantity in (("cpu", "null"), ("memory", "null"), ("cpu", "0"), ("cpu", "0m")):
+    result = render(
+        *worker_settings,
+        f"{endpoint}=https://inference.example/v1",
+        "global.size=large",
+        f"agent-pulse-tag-scoring-worker.resources.requests.{metric}={quantity}",
+        f"agent-pulse-tag-scoring-worker.resources.limits.{metric}=null",
+    )
+    assert result.returncode != 0, (metric, quantity)
+    assert f"HPA requires a positive {metric} request" in result.stderr, result.stderr
+
+# A container override may restore the requests removed at service scope.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.cpu=100m",
+    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.memory=256Mi",
+    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-null-resources.yaml",
+)
+assert result.returncode == 0, result.stderr
+assert f"{SOURCES[1]}templates/hpa.yaml" in result.stdout
+
+# Removing an unused metric's request does not prevent the remaining metric scaling.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.autoscaling.horizontal.targetMemoryUtilizationPercentage=0",
+    "agent-pulse-tag-scoring-worker.resources.requests.memory=null",
+    "agent-pulse-tag-scoring-worker.resources.limits.memory=null",
+)
+assert result.returncode == 0, result.stderr
+
+# An omitted request defaults from a positive limit in Kubernetes.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.resources.requests=null",
+)
+assert result.returncode == 0, result.stderr
+print("Lens HPA rejects missing/zero utilization requests and honors effective overrides")
+
+
+# Explicit zero does not inherit a positive limit for utilization calculations.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.resources.requests.cpu=0",
+)
+assert result.returncode != 0, "explicit zero request must not inherit the limit"
+assert "HPA requires a positive cpu request" in result.stderr, result.stderr
+
+# Every enabled regular container contributes to utilization denominators.
+for enabled in ("true", "false"):
+    result = render(
+        *worker_settings,
+        f"{endpoint}=https://inference.example/v1",
+        "global.size=large",
+        "agent-pulse-tag-scoring-worker.containers.sidecar.resources=null",
+        f"agent-pulse-tag-scoring-worker.containers.sidecar.enabled={enabled}",
+    )
+    if enabled == "true":
+        assert result.returncode != 0, "a request-less sidecar also breaks utilization"
+        assert "for container sidecar" in result.stderr, result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+print("Lens HPA validation follows container enablement")
+
+
+for enabled in ("true", "false"):
+    result = render(
+        *worker_settings,
+        f"{endpoint}=https://inference.example/v1",
+        "global.size=large",
+        f"global.enableTestSidecar={enabled}",
+        values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-templated-sidecar.yaml",
+    )
+    if enabled == "true":
+        assert result.returncode != 0
+        assert "for container sidecar" in result.stderr, result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+print("Lens HPA validation honors templated container enablement")
+
+
+# KEDA suppresses the utilization-based HPA, so it does not require these requests.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.autoscaling.keda.enabled=true",
+    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-null-resources.yaml",
+)
+assert result.returncode == 0, result.stderr
+assert f"{SOURCES[1]}templates/hpa.yaml" not in result.stdout
+print("Lens HPA request checks are skipped when KEDA replaces the HPA")

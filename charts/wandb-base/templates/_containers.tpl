@@ -1,18 +1,54 @@
+{{/* Match the container enablement used by Pod rendering and validation. */}}
+{{- define "wandb-base.containerEnabled" -}}
+  {{- $enabled := true -}}
+  {{- if hasKey .container "enabled" -}}
+    {{- $enabledValue := .container.enabled -}}
+    {{- if kindIs "string" $enabledValue -}}
+      {{- $enabled = eq (tpl $enabledValue .root | trim) "true" -}}
+    {{- else -}}
+      {{- $enabled = $enabledValue -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $enabled -}}true{{- else -}}false{{- end -}}
+{{- end -}}
+
+{{/* Merge resource-bearing layers from lowest to highest precedence.
+     Preserve removal markers until every layer has been applied. */}}
+{{- define "wandb-base.containerResources" -}}
+  {{- $resources := dict -}}
+  {{- range $layer := . -}}
+    {{- if hasKey $layer "resources" -}}
+      {{- if kindIs "invalid" $layer.resources -}}
+        {{- $resources = dict -}}
+      {{- else -}}
+        {{- $resources = mergeOverwrite $resources (deepCopy $layer.resources) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range $resourceType, $quantities := $resources -}}
+    {{- if kindIs "invalid" $quantities -}}
+      {{- $_ := unset $resources $resourceType -}}
+    {{- else -}}
+      {{- range $name, $quantity := $quantities -}}
+        {{- if kindIs "invalid" $quantity -}}
+          {{- $_ := unset $quantities $name -}}
+        {{- end -}}
+      {{- end -}}
+      {{- if empty $quantities -}}
+        {{- $_ := unset $resources $resourceType -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- toYaml $resources -}}
+{{- end -}}
+
 {{/*
   wandb-base.containers should be passed a dict with key `containers` containing the map of containers and a key `root`
   containing the . from the calling context
 */}}
 {{- define "wandb-base.containers" -}}
   {{- range $containerName, $containerSource := .containers -}}
-    {{- $enabled := true -}}
-    {{- if hasKey $containerSource "enabled" -}}
-      {{- $enabledValue := $containerSource.enabled -}}
-      {{- if kindIs "string" $enabledValue -}}
-        {{- $enabled = eq (tpl $enabledValue $.root | trim) "true" -}}
-      {{- else -}}
-        {{- $enabled = $enabledValue -}}
-      {{- end -}}
-    {{- end -}}
+    {{- $enabled := eq (include "wandb-base.containerEnabled" (dict "container" $containerSource "root" $.root)) "true" -}}
     {{- if $enabled -}}
       {{- $globalOptOutEnv := false -}}
       {{- $globalOptOutVolumes := false -}}
@@ -53,33 +89,8 @@
       {{- $_ = set $container "root" $.root -}}
       {{- if eq $.source "containers" }}
         {{- $sizingInfo := fromYaml (include "wandb-base.sizingInfo" $.root) -}}
-        {{/* Apply resources from lowest to highest precedence, preserving null
-             removal markers until all defaults and overrides have been merged. */}}
-        {{- $resources := dict -}}
-        {{- range $layer := list (dict "resources" $sizingInfo.resources) $.root.Values $containerSource -}}
-          {{- if hasKey $layer "resources" -}}
-            {{- if kindIs "invalid" $layer.resources -}}
-              {{- $resources = dict -}}
-            {{- else -}}
-              {{- $resources = mergeOverwrite $resources (deepCopy $layer.resources) -}}
-            {{- end -}}
-          {{- end -}}
-        {{- end -}}
-        {{- range $resourceType, $quantities := $resources -}}
-          {{- if kindIs "invalid" $quantities -}}
-            {{- $_ := unset $resources $resourceType -}}
-          {{- else -}}
-            {{- range $name, $quantity := $quantities -}}
-              {{- if kindIs "invalid" $quantity -}}
-                {{- $_ := unset $quantities $name -}}
-              {{- end -}}
-            {{- end -}}
-            {{- if empty $quantities -}}
-              {{- $_ := unset $resources $resourceType -}}
-            {{- end -}}
-          {{- end -}}
-        {{- end -}}
-        {{- $_ = set $container "resources" $resources -}}
+        {{- $resourceLayers := list (dict "resources" $sizingInfo.resources) $.root.Values $containerSource -}}
+        {{- $_ = set $container "resources" (include "wandb-base.containerResources" $resourceLayers | fromYaml) -}}
 
         {{- if $sizingInfo.env }}
           {{- $_ = set $container "env" (merge (default (dict) ($container.env)) (default (dict) ($sizingInfo.env))) -}}
