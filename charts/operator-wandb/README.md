@@ -1038,7 +1038,7 @@ and `replicaCount` for manual scaling. HPA is disabled in the no-size/testing fa
 Worker resource requests (100m CPU, 256Mi memory) and limits (1 CPU, 1Gi memory)
 are inherited through `sizing.default.resources`. Selected profiles override defaults;
 explicit `resources` and container resources take precedence over the profile.
-Set `resources.limits` or an individual limit to `null` to remove it.
+Set `resources`, `resources.limits` or an individual quantity to `null` to remove it.
 These are initial Go-worker values, not measured MI capacity.
 With `maxConcurrentInferenceRequests: 16`, replicas multiply that per-process
 inference budget. Verify inference quotas before selecting replica bounds.
