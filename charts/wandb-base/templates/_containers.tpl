@@ -52,13 +52,28 @@
       {{- $_ = set $container "env" (merge (default (dict) ($container.env)) (default (dict) ($.root.Values.env)) $.root.Values.extraEnv $globalEnv $globalExtraEnv) -}}
       {{- $_ = set $container "root" $.root -}}
       {{- if eq $.source "containers" }}
-        {{/* Merge in resources from .Values.resources to support legacy chart values */}}
-        {{- $_ = set $container "resources" (merge (default (dict) ($container.resources)) (default (dict) ($.root.Values.resources))) -}}
-
         {{- $sizingInfo := fromYaml (include "wandb-base.sizingInfo" $.root) -}}
-        {{- if $sizingInfo -}}
-          {{- $_ = set $container "resources" (merge (default (dict) ($container.resources)) (default (dict) ($sizingInfo.resources))) -}}
+        {{/* Apply resources from lowest to highest precedence, preserving null
+             removal markers until all defaults and overrides have been merged. */}}
+        {{- $resources := mergeOverwrite
+        (deepCopy (default dict $sizingInfo.resources))
+        (deepCopy (default dict $.root.Values.resources))
+        (deepCopy (default dict $containerSource.resources)) -}}
+        {{- range $resourceType, $quantities := $resources -}}
+          {{- if kindIs "invalid" $quantities -}}
+            {{- $_ := unset $resources $resourceType -}}
+          {{- else -}}
+            {{- range $name, $quantity := $quantities -}}
+              {{- if kindIs "invalid" $quantity -}}
+                {{- $_ := unset $quantities $name -}}
+              {{- end -}}
+            {{- end -}}
+            {{- if empty $quantities -}}
+              {{- $_ := unset $resources $resourceType -}}
+            {{- end -}}
+          {{- end -}}
         {{- end -}}
+        {{- $_ = set $container "resources" $resources -}}
 
         {{- if $sizingInfo.env }}
           {{- $_ = set $container "env" (merge (default (dict) ($container.env)) (default (dict) ($sizingInfo.env))) -}}
