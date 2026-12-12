@@ -1031,10 +1031,11 @@ utilization targets inherit the shared chart's 80% defaults. Explicit
 `autoscaling.horizontal` settings override the selected profile; set `enabled: false`
 and `replicaCount` for manual scaling. HPA is disabled in the no-size/testing fallback.
 
-Worker resource requests (100m CPU, 256Mi memory) are inherited through
-`sizing.default.resources`, with per-size and explicit resource overrides supported.
-Default limits (1 CPU, 1Gi memory) remain under `resources.limits`; set that value to
-`null` to remove them. These are initial Go-worker values, not measured MI capacity.
+Worker resource requests (100m CPU, 256Mi memory) and limits (1 CPU, 1Gi memory)
+are inherited through `sizing.default.resources`. Selected profiles override defaults;
+explicit `resources` and container resources take precedence over the profile.
+Set `resources.limits` or an individual limit to `null` to remove it.
+These are initial Go-worker values, not measured MI capacity.
 With `maxConcurrentInferenceRequests: 16`, replicas multiply that per-process
 inference budget. Verify inference quotas before selecting replica bounds.
 

@@ -129,10 +129,12 @@ In this example, the `shared-config` volume from `volumes` overrides the global 
 Resource requests and limits can be defined at multiple levels, with the following precedence (highest to lowest):
 
 1. Container-specific resources (`containers.<container-name>.resources`)
-2. Sizing-based resources (`sizing.<size>.resources`)
-3. Chart-level resources (`resources`)
+2. Chart-level resources (`resources`)
+3. Sizing-based resources (`sizing.<size>.resources`)
 
 Important notes about resource configuration:
+
+- Set a resource group or individual quantity to `null` to remove it from inherited settings. Null entries are omitted from the rendered container resources.
 
 - The configurations are merged, so the actual resulting configuration can be a combination of values set at different levels. For example, if container-specific configuration defines CPU requests but not memory limits, the memory limits might be inherited from sizing-based or chart-level resources.
 - In multi-container pods, if no container-level resources are set, all containers in the pod will get the same resource requests and limits (inherited from sizing or chart-level). This is likely not what you want, as different containers often have different resource needs. Always specify container-specific resources for multi-container pods.
@@ -140,14 +142,14 @@ Important notes about resource configuration:
 Example:
 
 ```yaml
-# Chart-level resources (lowest precedence)
+# Chart-level resources (override sizing)
 resources:
   requests:
     cpu: 100m
     memory: 128Mi
   limits:
-    cpu: 200m
-    memory: 256Mi
+    cpu: 1000m
+    memory: 1Gi
 
 # Sizing-based resources
 sizing:
@@ -179,8 +181,8 @@ resources:
     cpu: 750m        # From container-specific (highest precedence)
     memory: 768Mi    # From container-specific (highest precedence)
   limits:
-    cpu: 1000m       # Inherited from sizing-based resources
-    memory: 1Gi      # Inherited from sizing-based resources
+    cpu: 1000m       # Inherited from chart-level resources
+    memory: 1Gi      # Inherited from chart-level resources
 ```
 
 ### Security Contexts
