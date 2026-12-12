@@ -1030,8 +1030,11 @@ Worker resource requests (100m CPU, 256Mi memory) and limits (1 CPU, 1Gi memory)
 are inherited through `sizing.default.resources`. Selected profiles override defaults;
 explicit `resources` and container resources take precedence over the profile.
 Set `resources`, `resources.limits` or an individual quantity to `null` to remove it.
-Utilization-based HPA requires positive requests for its enabled metrics (an omitted
-request can inherit its limit). Retain those requests or disable HPA for manual scaling.
+Utilization-based HPA needs a request entry on every admitted container and a
+positive Pod total for each enabled metric. Zero-request sidecars are supported.
+An omitted request can inherit its limit or a namespace `LimitRange` default.
+Missing manifest requests produce an advisory; provide admission defaults or disable
+HPA for manual scaling. Known all-zero totals are rejected.
 These are initial Go-worker values, not measured MI capacity.
 With `maxConcurrentInferenceRequests: 16`, replicas multiply that per-process
 inference budget. Verify inference quotas before selecting replica bounds.
