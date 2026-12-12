@@ -292,6 +292,44 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.cpu
           value: 500m
+  - it: preserves removed limits with a memory request above the former default limit
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.size: large
+      agent-pulse-tag-scoring-worker.autoscaling.horizontal.enabled: false
+      agent-pulse-tag-scoring-worker.resources.requests.memory: 2Gi
+      agent-pulse-tag-scoring-worker.resources.limits: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 2Gi
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits
+  - it: preserves a removed memory limit while retaining the default CPU limit
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.resources.requests.memory: 2Gi
+      agent-pulse-tag-scoring-worker.resources.limits.memory: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 2Gi
+            limits:
+              cpu: '1'
+              memory: null
+  - it: retains the default CPU limit with an explicit memory limit
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.resources.limits.memory: 3Gi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            cpu: '1'
+            memory: 3Gi
   - it: lets explicit HPA settings override the selected sizing profile
     template: charts/agent-pulse-tag-scoring-worker/templates/hpa.yaml
     set:
