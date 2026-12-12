@@ -9,4 +9,29 @@
   {{- if lt (int $worker.maxConcurrentInferenceRequests) 1 -}}
     {{- fail "agent-pulse-tag-scoring-worker.maxConcurrentInferenceRequests must be at least 1" -}}
   {{- end -}}
+  {{- $context := index .Subcharts "agent-pulse-tag-scoring-worker" -}}
+  {{- $hpa := include "wandb-base.sizingInfoHorizontal" $context | fromYaml -}}
+  {{- $keda := include "wandb-base.sizingInfoKeda" $context | fromYaml -}}
+  {{- if and $hpa.enabled (not $keda.enabled) -}}
+    {{- $sizing := include "wandb-base.sizingInfo" $context | fromYaml -}}
+    {{- $zeroQuantity := "^[-+]?(0+([.]0*)?|[.]0+)([eE][-+]?[0-9]+|[numkKMGTPE]i?)?$" -}}
+    {{- range $name, $container := $context.Values.containers -}}
+      {{- if eq (include "wandb-base.containerEnabled" (dict "container" $container "root" $context)) "true" -}}
+        {{- $layers := list (dict "resources" $sizing.resources) $context.Values $container -}}
+        {{- $resources := include "wandb-base.containerResources" $layers | fromYaml -}}
+        {{- $requests := default dict $resources.requests -}}
+        {{- $limits := default dict $resources.limits -}}
+        {{- range $metric, $target := dict "cpu" $hpa.targetCPUUtilizationPercentage "memory" $hpa.targetMemoryUtilizationPercentage -}}
+          {{/* Kubernetes defaults an omitted request from its limit, but not zero. */}}
+          {{- $request := get $limits $metric -}}
+          {{- if hasKey $requests $metric -}}
+            {{- $request = get $requests $metric -}}
+          {{- end -}}
+          {{- if and $target (or (empty $request) (regexMatch $zeroQuantity (toString $request))) -}}
+            {{- fail (printf "agent-pulse-tag-scoring-worker HPA requires a positive %s request for container %s; retain requests or disable autoscaling.horizontal.enabled" $metric $name) -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
