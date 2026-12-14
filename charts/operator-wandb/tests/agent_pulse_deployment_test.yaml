@@ -233,3 +233,173 @@ tests:
           content:
             secretRef:
               name: inference-settings
+
+  - it: selects the same legacy ClickHouse database as Trace
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-connections
+      global.weaveTrace.clickhouseSource: legacy
+      global.clickhouse.database: customer_trace
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WF_CLICKHOUSE_DATABASE
+            value: customer_trace
+  - it: selects the same OLAP ClickHouse database as Trace
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-connections
+      global.weaveTrace.clickhouseSource: olap
+      global.olap.weaveTrace.enabled: true
+      global.olap.weaveTrace.database: olap_customer_trace
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WF_CLICKHOUSE_DATABASE
+            value: olap_customer_trace
+  - it: preserves a database name from a ConfigMap
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-connections
+      global.weaveTrace.clickhouseSource: legacy
+      global.clickhouse.database:
+        valueFrom:
+          configMapKeyRef:
+            name: trace-settings
+            key: database
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WF_CLICKHOUSE_DATABASE
+            valueFrom:
+              configMapKeyRef:
+                name: trace-settings
+                key: database
+
+  - it: reuses full Trace legacy connection references
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-mysql
+      global.weaveTrace.clickhouseSource: legacy
+      global.clickhouse.host:
+        valueFrom: &case18_ref001
+          configMapKeyRef:
+            name: shared-trace
+            key: host
+      global.clickhouse.port:
+        valueFrom: &case18_ref002
+          configMapKeyRef:
+            name: shared-trace
+            key: port
+      global.clickhouse.database:
+        valueFrom: &case18_ref003
+          configMapKeyRef:
+            name: shared-trace
+            key: database
+      global.clickhouse.user:
+        valueFrom: &case18_ref004
+          secretKeyRef:
+            name: shared-trace-identity
+            key: user
+      global.clickhouse.password:
+        valueFrom: &case18_ref005
+          secretKeyRef:
+            name: shared-trace-identity
+            key: password
+    asserts:
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_HOST
+          valueFrom: *case18_ref001
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_PORT
+          valueFrom: *case18_ref002
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_DATABASE
+          valueFrom: *case18_ref003
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_USER
+          valueFrom: *case18_ref004
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_PASS
+          valueFrom: *case18_ref005
+
+  - it: reuses full Trace olap connection references
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      agent-pulse.connectionSecret: lens-mysql
+      global.weaveTrace.clickhouseSource: olap
+      global.olap.weaveTrace.enabled: true
+      global.olap.weaveTrace.host:
+        valueFrom: &case19_ref001
+          configMapKeyRef:
+            name: shared-trace
+            key: host
+      global.olap.weaveTrace.port:
+        valueFrom: &case19_ref002
+          configMapKeyRef:
+            name: shared-trace
+            key: port
+      global.olap.weaveTrace.database:
+        valueFrom: &case19_ref003
+          configMapKeyRef:
+            name: shared-trace
+            key: database
+      global.olap.weaveTrace.user:
+        valueFrom: &case19_ref004
+          secretKeyRef:
+            name: shared-trace-identity
+            key: user
+      global.olap.weaveTrace.password:
+        valueFrom: &case19_ref005
+          secretKeyRef:
+            name: shared-trace-identity
+            key: password
+    asserts:
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_HOST
+          valueFrom: *case19_ref001
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_PORT
+          valueFrom: *case19_ref002
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_DATABASE
+          valueFrom: *case19_ref003
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_USER
+          valueFrom: *case19_ref004
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_PASS
+          valueFrom: *case19_ref005
