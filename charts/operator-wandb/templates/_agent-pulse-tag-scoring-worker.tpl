@@ -3,6 +3,10 @@
   {{- if and (empty .Values.image.tag) (empty .Values.image.digest) -}}
     {{- fail "agent-pulse-tag-scoring-worker requires an explicit image.tag or image.digest" -}}
   {{- end -}}
+  {{- $container := index .Values.containers "tag-scoring-worker" -}}
+  {{- if hasKey ($container.env | default dict) "SERVERLESS_INFERENCE_BASE_URL" -}}
+    {{- fail "Set SERVERLESS_INFERENCE_BASE_URL in agent-pulse-tag-scoring-worker.env only. A container override can make the inference endpoint optional." -}}
+  {{- end -}}
   {{- $inferenceURL := index (.Values.env | default dict) "SERVERLESS_INFERENCE_BASE_URL" -}}
   {{- $inferenceURLError := "agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL requires a nonempty literal URL or a required Secret reference; omitting it activates the application's QA inference default" -}}
   {{- if kindIs "string" $inferenceURL -}}
