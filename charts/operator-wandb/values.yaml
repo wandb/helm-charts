@@ -3966,7 +3966,17 @@ agent-pulse:
   containers:
     agent-pulse:
       command: [/usr/local/bin/wandb-entrypoint]
-      args: [/app/bin/agent-pulse-server]
+      args:
+        - /bin/sh
+        - -ec
+        - |
+          if [ "${DATABASE_URL+set}" = set ]; then
+            echo "Remove DATABASE_URL from env and envFrom so Pulse uses MYSQL_*." >&2
+            exit 1
+          fi
+          exec "$@"
+        - agent-pulse
+        - /app/bin/agent-pulse-server
       ports:
         - name: http
           containerPort: 4000
