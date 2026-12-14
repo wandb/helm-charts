@@ -10,7 +10,8 @@
 {{/*
 Resolve the bucket once for all consumers. A valid Console snapshot takes
 precedence over a customer bucket in values, which takes precedence over the
-default bucket. All consumers must use this configuration.
+default bucket unless global.bucket.consoleSettingsEnabled is false. All
+consumers must use this configuration.
 Keep the Azure service-account lookup in sync with "wandb-base.customerBucket".
 */}}
 {{- define "wandb.bucket.effective" -}}

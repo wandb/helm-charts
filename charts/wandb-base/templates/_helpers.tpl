@@ -96,17 +96,17 @@ Create the name of the service account to use
   {{- end }}
 {{- end }}
 
-{{/*
-Resolve the customer bucket from the Console snapshot before global.bucket.
-Keep this precedence identical to "wandb.bucket.effective" in
-operator-wandb/templates/_bucket.tpl.
-*/}}
 {{- define "wandb-base.bucketConsoleSettingsEnabled" -}}
   {{- $global := default (dict) .Values.global -}}
   {{- $bucket := default (dict) $global.bucket -}}
 {{- ne (toString (get $bucket "consoleSettingsEnabled")) "false" -}}
 {{- end }}
 
+{{/*
+Resolve the customer bucket from the Console snapshot before global.bucket.
+Keep this precedence identical to "wandb.bucket.effective" in
+operator-wandb/templates/_bucket.tpl.
+*/}}
 {{- define "wandb-base.customerBucket" -}}
   {{- $global := default (dict) .Values.global -}}
   {{- $bucket := default (dict) $global.bucket -}}
