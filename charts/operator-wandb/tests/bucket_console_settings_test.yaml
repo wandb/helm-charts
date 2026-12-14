@@ -577,3 +577,198 @@ tests:
               items:
                 - key: SECRET_KEY
                   path: secret_access_key
+
+  - it: uses values-derived bucket resources when Console settings are disabled
+    template: templates/bucket.yaml
+    documentIndex: 0
+    set:
+      global:
+        bucket: &valuesS3Bucket
+          consoleSettingsEnabled: false
+          provider: s3
+          name: values-bucket
+          region: us-west-2
+          kmsKey: values-kms-key
+          secret:
+            secretName: ""
+    kubernetesProvider:
+      objects:
+        - *consoleSecret
+        - *consoleConfigMap
+    asserts:
+      - equal:
+          path: data.BUCKET_NAME
+          value: values-bucket
+      - equal:
+          path: data.AWS_REGION
+          value: us-west-2
+      - equal:
+          path: data.AWS_S3_KMS_ID
+          value: values-kms-key
+      - notExists:
+          path: metadata.annotations["helm.sh/resource-policy"]
+
+  - it: renders the values-derived bucket Secret when Console settings are disabled
+    template: templates/bucket.yaml
+    documentIndex: 1
+    set:
+      global:
+        bucket: *valuesS3Bucket
+    kubernetesProvider:
+      objects:
+        - *consoleSecret
+        - *consoleConfigMap
+    asserts:
+      - equal:
+          path: data.GORILLA_FILE_STORE
+          value: czM6Ly92YWx1ZXMtYnVja2V0
+      - notExists:
+          path: metadata.annotations["helm.sh/resource-policy"]
+
+  - it: hashes the values-derived bucket URL when Console settings are disabled
+    template: charts/app/templates/deployment.yaml
+    set:
+      global:
+        bucket: *valuesS3Bucket
+    kubernetesProvider:
+      objects:
+        - *consoleSecret
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/bucket"]
+          value: 54953407c50977bd3556f8379cca1140601d6ac22b279ecbe1b35f18664bee31
+
+  - it: uses the external credential Secret with an S3 bucket when Console settings are disabled
+    template: charts/app/templates/deployment.yaml
+    set:
+      global:
+        bucket:
+          consoleSettingsEnabled: false
+          provider: s3
+          name: values-s3-bucket
+          path: files
+          secret:
+            secretName: managed-spec-bucket-credentials
+            accessKeyName: ACCESS_KEY
+            secretKeyName: SECRET_KEY
+    kubernetesProvider:
+      objects:
+        - *consoleSecret
+        - *consoleConfigMap
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GORILLA_FILE_STORE
+            value: s3://$(BUCKET_ACCESS_KEY):$(BUCKET_SECRET_KEY)@$(BUCKET_NAME)/$(BUCKET_PATH)
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BUCKET_ACCESS_KEY
+            valueFrom:
+              secretKeyRef:
+                name: managed-spec-bucket-credentials
+                key: ACCESS_KEY
+                optional: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BUCKET_SECRET_KEY
+            valueFrom:
+              secretKeyRef:
+                name: managed-spec-bucket-credentials
+                key: SECRET_KEY
+                optional: true
+
+  - it: does not render a bucket Secret for an external credential reference when Console settings are disabled
+    template: templates/bucket.yaml
+    set:
+      global:
+        bucket:
+          consoleSettingsEnabled: false
+          provider: s3
+          name: values-s3-bucket
+          path: files
+          secret:
+            secretName: managed-spec-bucket-credentials
+            accessKeyName: ACCESS_KEY
+            secretKeyName: SECRET_KEY
+    kubernetesProvider:
+      objects:
+        - *consoleSecret
+        - *consoleConfigMap
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: keeps the Console snapshot enabled when consoleSettingsEnabled is null
+    template: charts/app/templates/deployment.yaml
+    set:
+      global:
+        bucket:
+          consoleSettingsEnabled: null
+    kubernetesProvider:
+      objects:
+        - *consoleSecret
+    asserts: *customerBucketEnvironment
+
+  - it: uses the Azure values bucket and credential key when Console settings are disabled
+    template: charts/app/templates/deployment.yaml
+    set:
+      global:
+        bucket:
+          consoleSettingsEnabled: false
+          provider: az
+          name: valuesacct
+          path: valuescontainer
+          secret:
+            secretName: managed-spec-bucket-credentials
+            accessKeyName: ACCESS_KEY
+    kubernetesProvider:
+      objects:
+        - *consoleSecret
+        - *consoleConfigMap
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BUCKET
+            value: az://$(BUCKET_NAME)/$(BUCKET_PATH)
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AZURE_STORAGE_KEY
+            valueFrom:
+              secretKeyRef:
+                name: managed-spec-bucket-credentials
+                key: ACCESS_KEY
+                optional: true
+
+  - it: renders the Azure values bucket in the ConfigMap when Console settings are disabled
+    template: templates/bucket.yaml
+    documentIndex: 0
+    set:
+      global:
+        bucket:
+          consoleSettingsEnabled: false
+          provider: az
+          name: valuesacct
+          path: valuescontainer
+          secret:
+            secretName: managed-spec-bucket-credentials
+            accessKeyName: ACCESS_KEY
+    kubernetesProvider:
+      objects:
+        - *consoleSecret
+        - *consoleConfigMap
+    asserts:
+      - equal:
+          path: data.BUCKET_NAME
+          value: valuesacct
+      - equal:
+          path: data.BUCKET_PATH
+          value: valuescontainer
+      - notExists:
+          path: metadata.annotations["helm.sh/resource-policy"]
+      - hasDocuments:
+          count: 1

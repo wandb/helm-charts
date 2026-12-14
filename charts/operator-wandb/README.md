@@ -765,6 +765,11 @@ external-Secret references and runtime URL expansion. It does not copy external
 credentials or create a replacement credential Secret. This change does not add
 Console ownership, lookups, or change Azure identity or ServiceAccount selection.
 
+Set `global.bucket.consoleSettingsEnabled: false` to ignore Console's bucket-settings
+snapshot and use `global.bucket` (or `global.defaultBucket` when no customer bucket
+is named) for bucket configuration. The default remains `true` to preserve existing
+self-managed behavior.
+
 ## Agent Pulse on Dedicated
 
 `agent-lens.install` defaults to `false`. Set it to `true` to enable the Lens
