@@ -840,8 +840,10 @@ database, the application/database owners must plan and complete a data cutover:
 
 When upgrading from the old per-service connection Secret:
 
-1. Select an image containing the shared MySQL loader before switching the chart
-   configuration. That image still accepts the old `DATABASE_URL` configuration.
+1. Select an image containing the shared MySQL loader. It still accepts the old
+   `DATABASE_URL` configuration. If the current chart supplies `CLICKHOUSE_URL`
+   without `WF_CLICKHOUSE_DATABASE`, deploy the image and the new chart together
+   after preparing the MySQL connection.
 2. For a separate connection, have the existing secret-delivery owner populate
    `host`, `port`, `user`, `password` and `database` in the target Secret **before**
    changing the Helm values. Use the decoded URL components (raw password bytes),
@@ -850,6 +852,8 @@ When upgrading from the old per-service connection Secret:
    existing Secret keys, including `DATABASE_URL`, while old consumers or rollback
    still require them. Adding the new keys to the same Secret is supported; if
    creating a new Secret, retain the old Secret for rollback.
+   Keep `DATABASE_URL` out of the new pods' `env` and `envFrom` sources because
+   it takes precedence over the new `MYSQL_*` settings.
 3. Remove `agent-pulse.connectionSecret`, then set
    `global.mysql.agentLens.connectionSecret` once to that prepared Secret.
    Renaming the Helm value alone is insufficient: a Secret containing only
