@@ -81,6 +81,7 @@ worker_settings = (
 )
 endpoint = "agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL"
 credentials = "agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_WANDB_API_KEY=test-only-key"
+container_endpoint = "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL"
 for endpoint_settings in (
     (),  # Entirely absent.
     (credentials,),  # Credentials must not activate the QA endpoint default.
@@ -89,6 +90,12 @@ for endpoint_settings in (
     (f"{endpoint}=   ",),
     (f"{endpoint}=true",),
     (f"{endpoint}.value=",),
+    (
+        f"{endpoint}=https://inference.example/v1",
+        f"{container_endpoint}.valueFrom.secretKeyRef.name=lens-inference",
+        f"{container_endpoint}.valueFrom.secretKeyRef.key=endpoint",
+        f"{container_endpoint}.valueFrom.secretKeyRef.optional=true",
+    ),
     (f"{endpoint}.valueFrom.secretKeyRef.name=lens-inference",),
     (f"{endpoint}.valueFrom.secretKeyRef.key=endpoint",),
     (
