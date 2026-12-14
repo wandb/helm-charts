@@ -1,24 +1,34 @@
 {{/*
   Assorted bucket related helpers.
 */}}
+{{- define "wandb.bucket.consoleSettingsEnabled" -}}
+  {{- $global := default (dict) .Values.global -}}
+  {{- $bucket := default (dict) $global.bucket -}}
+{{- ne (toString (get $bucket "consoleSettingsEnabled")) "false" -}}
+{{- end }}
+
 {{/*
 Resolve the bucket once for all consumers. A valid Console snapshot takes
 precedence over a customer bucket in values, which takes precedence over the
-default bucket. All consumers must use this configuration.
+default bucket unless global.bucket.consoleSettingsEnabled is false. All
+consumers must use this configuration.
 Keep the Azure service-account lookup in sync with "wandb-base.customerBucket".
 */}}
 {{- define "wandb.bucket.effective" -}}
   {{- $globalBucket := default (dict) .Values.global.bucket -}}
   {{- $consoleSettings := dict -}}
-  {{- $secret := lookup "v1" "Secret" .Release.Namespace (printf "%s-bucket" .Release.Name) | default dict -}}
-  {{- $metadata := default (dict) $secret.metadata -}}
-  {{- $annotations := default (dict) $metadata.annotations -}}
-  {{- $isConsoleManaged := eq (get $annotations "wandb.ai/console-managed") "true" -}}
-  {{- if $isConsoleManaged -}}
-    {{- $settings := fromJson (get $annotations "wandb.ai/bucket-settings" | default "") -}}
-    {{- $hasValidSettings := and (kindIs "map" $settings) (not (hasKey $settings "Error")) (not (empty (get $settings "provider"))) (not (empty (get $settings "name"))) -}}
-    {{- if $hasValidSettings -}}
-      {{- $consoleSettings = $settings -}}
+  {{- $secret := dict -}}
+  {{- if include "wandb.bucket.consoleSettingsEnabled" . | trim | eq "true" -}}
+    {{- $secret = lookup "v1" "Secret" .Release.Namespace (printf "%s-bucket" .Release.Name) | default dict -}}
+    {{- $metadata := default (dict) $secret.metadata -}}
+    {{- $annotations := default (dict) $metadata.annotations -}}
+    {{- $isConsoleManaged := eq (get $annotations "wandb.ai/console-managed") "true" -}}
+    {{- if $isConsoleManaged -}}
+      {{- $settings := fromJson (get $annotations "wandb.ai/bucket-settings" | default "") -}}
+      {{- $hasValidSettings := and (kindIs "map" $settings) (not (hasKey $settings "Error")) (not (empty (get $settings "provider"))) (not (empty (get $settings "name"))) -}}
+      {{- if $hasValidSettings -}}
+        {{- $consoleSettings = $settings -}}
+      {{- end -}}
     {{- end -}}
   {{- end -}}
 
@@ -358,7 +368,7 @@ all saved data, including intentional removals, rather than merging stale values
 External Secrets and their existing interpolation path remain spec-controlled.
 */}}
 {{- define "wandb.bucket.consoleOwnedResource" -}}
-  {{- if not (include "wandb.bucket.secretRef" .root | fromYaml).secretName -}}
+  {{- if and (include "wandb.bucket.consoleSettingsEnabled" .root | trim | eq "true") (not (include "wandb.bucket.secretRef" .root | fromYaml).secretName) -}}
     {{- $existing := lookup "v1" .kind .root.Release.Namespace .name | default dict -}}
     {{- $metadata := $existing.metadata | default dict -}}
     {{- $annotations := $metadata.annotations | default dict -}}
