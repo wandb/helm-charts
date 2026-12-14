@@ -103,3 +103,41 @@ for endpoint_settings in (
 
 
 print("Missing, partial, blank and optional inference endpoint configurations are rejected")
+
+
+# Container env wins over service env in wandb-base. Keep the endpoint at the
+# validated service level so a missing optional Secret cannot activate QA.
+container_endpoint = (
+    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env."
+    "SERVERLESS_INFERENCE_BASE_URL"
+)
+for service_endpoint in (
+    (f"{endpoint}=https://inference.example/v1",),
+    (
+        f"{endpoint}.valueFrom.secretKeyRef.name=lens-inference",
+        f"{endpoint}.valueFrom.secretKeyRef.key=endpoint",
+        f"{endpoint}.valueFrom.secretKeyRef.optional=false",
+    ),
+):
+    result = render(*worker_settings, *service_endpoint)
+    assert result.returncode == 0, result.stderr
+    result = render(
+        *worker_settings,
+        *service_endpoint,
+        f"{container_endpoint}.valueFrom.secretKeyRef.name=lens-inference",
+        f"{container_endpoint}.valueFrom.secretKeyRef.key=endpoint",
+        f"{container_endpoint}.valueFrom.secretKeyRef.optional=true",
+    )
+    assert result.returncode != 0, "container override made the inference URL optional"
+    assert "container override" in result.stderr, result.stderr
+
+# Even a nonoptional container literal must use the validated service setting.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    f"{container_endpoint}=https://alternate.example/v1",
+)
+assert result.returncode != 0, "container endpoint overrides must use service-level env"
+assert "agent-pulse-tag-scoring-worker.env only" in result.stderr, result.stderr
+
+print("Container overrides cannot bypass service-level inference URL validation")
