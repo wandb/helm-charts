@@ -1359,6 +1359,7 @@ data:
   FRONTEND_AUTH_BACKEND: "chartsnap-app:8080"
   FRONTEND_LOCAL_BACKEND: "chartsnap-app:8083"
   FRONTEND_WEAVE_BACKEND: "chartsnap-weave:9994"
+  REACT_APP_EVALUATIONS_BASE_URL: "/evaluations"
   REACT_APP_GIT_TAG: "HEAD"
   REACT_APP_HOST: "https://evaluations.example.com"
   REACT_APP_ENVIRONMENT_NAME: "local"
@@ -1775,6 +1776,12 @@ data:
 
         location /graphql2 {
           proxy_pass http://chartsnap-api:8081;
+        }
+        location = /evaluations {
+          proxy_pass http://chartsnap-evaluations:9300;
+        }
+        location /evaluations/ {
+          proxy_pass http://chartsnap-evaluations:9300;
         }
       }
     }
@@ -4195,6 +4202,8 @@ spec:
       - name: evaluations
         envFrom:
         env:
+        - name: CES_PATH_PREFIX
+          value: /evaluations
         - name: CES_HTTP_ADDRESS
           value: :9300
         - name: WANDB_BASE_URL
@@ -5741,6 +5750,13 @@ spec:
             name: chartsnap-console
             port:
               number: 8082
+      - pathType: Prefix
+        path: /evaluations
+        backend:
+          service:
+            name: chartsnap-evaluations
+            port:
+              number: 9300
 ---
 # Source: operator-wandb/charts/appRenamePostHook/templates/serviceaccount.yaml
 apiVersion: v1
@@ -6234,6 +6250,8 @@ spec:
         - supported
         envFrom:
         env:
+        - name: CES_PATH_PREFIX
+          value: /evaluations
         - name: CES_HTTP_ADDRESS
           value: :9300
         - name: WANDB_BASE_URL
