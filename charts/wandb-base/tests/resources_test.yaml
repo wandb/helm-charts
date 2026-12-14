@@ -1,0 +1,154 @@
+suite: Resource profile and explicit override precedence
+templates:
+  - deployment.yaml
+  - job.yaml
+set:
+  containers:
+    app: {}
+  sizing.default.resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: '1'
+      memory: 1Gi
+tests:
+  - it: applies profile resources when overrides are absent
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+  - it: removes all limits when the service explicitly sets them to null
+    set:
+      resources.limits: null
+      resources.requests.memory: 2Gi
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 2Gi
+  - it: omits a null quantity rather than rendering it as zero
+    set:
+      resources.limits.memory: null
+      resources.requests.memory: 2Gi
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            cpu: '1'
+  - it: keeps container overrides above service and profile resources
+    set:
+      resources.limits.memory: 2Gi
+      containers.app.resources.limits.memory: 3Gi
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            cpu: '1'
+            memory: 3Gi
+  - it: lets container nulls remove service limits
+    set:
+      resources.limits.memory: 2Gi
+      containers.app.resources.limits.memory: null
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            cpu: '1'
+  - it: does not leak a container override into its sibling
+    set:
+      containers.sidecar: {}
+      containers.app.resources.limits.memory: null
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits.memory
+      - equal:
+          path: spec.template.spec.containers[1].resources.limits.memory
+          value: 1Gi
+  - it: retains omitted defaults with a partial service override
+    set:
+      resources.requests.cpu: 500m
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 500m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+  - it: treats an empty resource map as an ordinary merge rather than a removal
+    set:
+      resources: {}
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 1Gi
+  - it: retains an explicitly configured zero quantity
+    set:
+      resources.requests.cpu: '0'
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: '0'
+  - it: lets a container add one limit after the service removed the inherited limit group
+    template: deployment.yaml
+    set:
+      resources.limits: null
+      containers.app.resources.limits.memory: 3Gi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            memory: 3Gi
+  - it: removes request groups as well as limit groups
+    template: deployment.yaml
+    set:
+      resources.requests: null
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources.requests
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 1Gi
+  - it: applies the same null removal to Job containers
+    template: job.yaml
+    set:
+      jobs.example.containers.app.resources.limits.memory: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            cpu: '1'
+  - it: removes all inherited resources for a service whole-map null
+    template: deployment.yaml
+    set:
+      resources: null
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+  - it: removes all inherited resources for a container whole-map null
+    template: deployment.yaml
+    set:
+      resources.limits.memory: 2Gi
+      containers.app.resources: null
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
