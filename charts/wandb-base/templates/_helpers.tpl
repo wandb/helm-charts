@@ -101,17 +101,25 @@ Resolve the customer bucket from the Console snapshot before global.bucket.
 Keep this precedence identical to "wandb.bucket.effective" in
 operator-wandb/templates/_bucket.tpl.
 */}}
+{{- define "wandb-base.bucketConsoleSettingsEnabled" -}}
+  {{- $global := default (dict) .Values.global -}}
+  {{- $bucket := default (dict) $global.bucket -}}
+{{- ne (toString (get $bucket "consoleSettingsEnabled")) "false" -}}
+{{- end }}
+
 {{- define "wandb-base.customerBucket" -}}
   {{- $global := default (dict) .Values.global -}}
   {{- $bucket := default (dict) $global.bucket -}}
-  {{- $secret := lookup "v1" "Secret" .Release.Namespace (printf "%s-bucket" .Release.Name) | default dict -}}
-  {{- $metadata := default (dict) $secret.metadata -}}
-  {{- $annotations := default (dict) $metadata.annotations -}}
-  {{- if eq (get $annotations "wandb.ai/console-managed") "true" -}}
-    {{- $settings := fromJson (get $annotations "wandb.ai/bucket-settings" | default "") -}}
-    {{- $hasValidSettings := and (kindIs "map" $settings) (not (hasKey $settings "Error")) (not (empty (get $settings "provider"))) (not (empty (get $settings "name"))) -}}
-    {{- if $hasValidSettings -}}
-      {{- $bucket = $settings -}}
+  {{- if include "wandb-base.bucketConsoleSettingsEnabled" . | trim | eq "true" -}}
+    {{- $secret := lookup "v1" "Secret" .Release.Namespace (printf "%s-bucket" .Release.Name) | default dict -}}
+    {{- $metadata := default (dict) $secret.metadata -}}
+    {{- $annotations := default (dict) $metadata.annotations -}}
+    {{- if eq (get $annotations "wandb.ai/console-managed") "true" -}}
+      {{- $settings := fromJson (get $annotations "wandb.ai/bucket-settings" | default "") -}}
+      {{- $hasValidSettings := and (kindIs "map" $settings) (not (hasKey $settings "Error")) (not (empty (get $settings "provider"))) (not (empty (get $settings "name"))) -}}
+      {{- if $hasValidSettings -}}
+        {{- $bucket = $settings -}}
+      {{- end -}}
     {{- end -}}
   {{- end -}}
 {{- toYaml $bucket -}}
