@@ -221,9 +221,18 @@ true
   {{- end }}
 {{- end }}
 
-{{/* Keep the legacy primary and Traefik application paths identical, including traces. */}}
+{{/* Keep the legacy primary and Traefik application paths identical. */}}
 {{- define "wandb.primaryIngressPaths" -}}
   {{- include "IngressPath" . }}
+  {{- if .Values.evaluations.install }}
+- pathType: Prefix
+  path: /evaluations
+  backend:
+    service:
+      name: {{ include "wandb.evaluations.serviceName" . }}
+      port:
+        number: 9300
+  {{- end }}
   {{- if index .Values "weave-trace" "install" }}
 - pathType: Prefix
   path: /traces

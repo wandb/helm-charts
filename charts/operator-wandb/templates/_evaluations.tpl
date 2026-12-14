@@ -1,5 +1,7 @@
 {{/* Shared inline configuration: this helper runs in the evaluations subchart context. */}}
 {{- define "wandb.evaluations.env" -}}
+- name: CES_PATH_PREFIX
+  value: "/evaluations"
 - name: CES_HTTP_ADDRESS
   value: ":9300"
 - name: WANDB_BASE_URL
@@ -25,6 +27,13 @@
   value: {{ .Values.mysql.port | quote }}
 - name: CES_CLICKHOUSE_NATIVE_PORT
   value: {{ .Values.clickhouse.nativePort | quote }}
+{{- end -}}
+
+{{/* Resolve the same Service name rendered by the evaluations subchart. */}}
+{{- define "wandb.evaluations.serviceName" -}}
+  {{- $context := index .Subcharts "evaluations" -}}
+  {{- $name := $context.Values.service.name | default (include "wandb-base.fullname" $context) -}}
+  {{- tpl $name $context | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
 {{/* Keep the inline CA hook Secret name identical between its manifest and volume mount. */}}
