@@ -102,3 +102,38 @@ tests:
       - notEqual:
           path: spec.template.spec.serviceAccountName
           value: wandb-bucket-access
+
+  - it: uses the values bucket for Azure identity selection when Console settings are disabled
+    set:
+      global:
+        bucket:
+          consoleSettingsEnabled: false
+          provider: az
+          name: valuesacct
+          path: valuescontainer
+          secret:
+            secretName: managed-spec-bucket-credentials
+            accessKeyName: ACCESS_KEY
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: customer-bucket
+            namespace: dedicated
+            annotations:
+              wandb.ai/console-managed: "true"
+              wandb.ai/bucket-settings: '{"provider":"az","name":"customeracct","path":"customercontainer","azureAuthMethod":"workloadIdentity"}'
+    asserts:
+      - notEqual:
+          path: spec.template.spec.serviceAccountName
+          value: wandb-bucket-access
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AZURE_STORAGE_KEY
+            valueFrom:
+              secretKeyRef:
+                name: managed-spec-bucket-credentials
+                key: ACCESS_KEY
+                optional: true
