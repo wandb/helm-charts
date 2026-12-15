@@ -145,7 +145,7 @@ assert "agent-pulse-tag-scoring-worker.env only" in result.stderr, result.stderr
 
 print("Container overrides cannot bypass service-level inference URL validation")
 
-# A values-file null must survive both parent and subchart coalescing.
+# A whole-map null retains the inherited profile, including its HPA requests.
 result = render(
     *worker_settings,
     f"{endpoint}=https://inference.example/v1",
@@ -153,7 +153,7 @@ result = render(
     values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-null-resources.yaml",
 )
 assert result.returncode == 0, result.stderr
-assert "HPA requires admitted cpu requests with a positive Pod total" in result.stdout
+assert "HPA requires admitted" not in result.stdout
 result = render(
     *worker_settings,
     f"{endpoint}=https://inference.example/v1",
@@ -167,72 +167,84 @@ worker_deployment = next(
     document for document in result.stdout.split("\n---\n")
     if f"{SOURCES[1]}templates/deployment.yaml" in document
 )
-assert not re.search(r"^\s+resources:", worker_deployment, re.MULTILINE), worker_deployment
-print("Whole-map null resource override survives parent-chart coalescing")
+assert re.search(r"^\s+resources:", worker_deployment, re.MULTILINE), worker_deployment
+print("Whole-map null retains inherited worker resources")
 
 
-# Missing requests are advisory because namespace policy can provide them. Known zero totals fail.
-for metric, quantity in (("cpu", "null"), ("memory", "null"), ("cpu", "0"), ("cpu", "0m")):
+# Model missing requests by supplying no profile resources, rather than using
+# a null override that inherits the existing defaults.
+for metric, other, other_request in (("cpu", "memory", "256Mi"), ("memory", "cpu", "100m")):
     result = render(
         *worker_settings,
         f"{endpoint}=https://inference.example/v1",
         "global.size=large",
-        f"agent-pulse-tag-scoring-worker.resources.requests.{metric}={quantity}",
-        f"agent-pulse-tag-scoring-worker.resources.limits.{metric}=null",
+        f"agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.{other}={other_request}",
+        values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-no-default-resources.yaml",
     )
-    if quantity == "null":
-        assert result.returncode == 0, result.stderr
-        assert f"HPA requires admitted {metric} requests with a positive Pod total" in result.stdout
-    else:
-        assert result.returncode != 0, (metric, quantity)
-        assert f"HPA requires a positive total {metric} request" in result.stderr, result.stderr
+    assert result.returncode == 0, result.stderr
+    assert f"HPA requires admitted {metric} requests with a positive Pod total" in result.stdout
+    assert f"HPA requires admitted {other} requests" not in result.stdout
 
-# A container override may restore the requests removed at service scope.
-result = render(
-    *worker_settings,
-    f"{endpoint}=https://inference.example/v1",
-    "global.size=large",
-    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.cpu=100m",
-    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.memory=256Mi",
-    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-null-resources.yaml",
-)
-assert result.returncode == 0, result.stderr
-assert f"{SOURCES[1]}templates/hpa.yaml" in result.stdout
-assert "HPA requires admitted" not in result.stdout
-
-# Removing an unused metric's request does not prevent the remaining metric scaling.
-result = render(
-    *worker_settings,
-    f"{endpoint}=https://inference.example/v1",
-    "global.size=large",
-    "agent-pulse-tag-scoring-worker.autoscaling.horizontal.targetMemoryUtilizationPercentage=0",
-    "agent-pulse-tag-scoring-worker.resources.requests.memory=null",
-    "agent-pulse-tag-scoring-worker.resources.limits.memory=null",
-)
-assert result.returncode == 0, result.stderr
-assert "HPA requires admitted" not in result.stdout
-
-# An omitted request defaults from a positive limit in Kubernetes.
-result = render(
-    *worker_settings,
-    f"{endpoint}=https://inference.example/v1",
-    "global.size=large",
-    "agent-pulse-tag-scoring-worker.resources.requests=null",
-)
-assert result.returncode == 0, result.stderr
-assert "HPA requires admitted" not in result.stdout
-print("Lens HPA distinguishes admission-managed requests from known zero totals")
-
-
-# Explicit zero does not inherit a positive limit for utilization calculations.
+# Preserve the legacy merge behavior for an empty numeric zero: it inherits the
+# profile. A quantity string such as 0m remains an effective zero and is rejected.
 result = render(
     *worker_settings,
     f"{endpoint}=https://inference.example/v1",
     "global.size=large",
     "agent-pulse-tag-scoring-worker.resources.requests.cpu=0",
 )
-assert result.returncode != 0, "explicit zero request must not inherit the limit"
-assert "HPA requires a positive total cpu request" in result.stderr, result.stderr
+assert result.returncode == 0, result.stderr
+assert "HPA requires admitted" not in result.stdout
+
+# Explicit zero totals remain invalid for utilization-based HPA.
+for quantity in ("0m", "0e0"):
+    result = render(
+        *worker_settings,
+        f"{endpoint}=https://inference.example/v1",
+        "global.size=large",
+        f"agent-pulse-tag-scoring-worker.resources.requests.cpu={quantity}",
+    )
+    assert result.returncode != 0, quantity
+    assert "HPA requires a positive total cpu request" in result.stderr, result.stderr
+
+# Explicit container requests work even when the profile supplies no resources.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.cpu=100m",
+    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.memory=256Mi",
+    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-no-default-resources.yaml",
+)
+assert result.returncode == 0, result.stderr
+assert f"{SOURCES[1]}templates/hpa.yaml" in result.stdout
+assert "HPA requires admitted" not in result.stdout
+
+# An unused metric does not require requests when only CPU is targeted.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.autoscaling.horizontal.targetMemoryUtilizationPercentage=0",
+    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.cpu=100m",
+    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-no-default-resources.yaml",
+)
+assert result.returncode == 0, result.stderr
+assert "HPA requires admitted" not in result.stdout
+
+# Kubernetes defaults omitted requests from positive container limits.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.limits.cpu=1",
+    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.limits.memory=1Gi",
+    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-no-default-resources.yaml",
+)
+assert result.returncode == 0, result.stderr
+assert "HPA requires admitted" not in result.stdout
+print("Lens HPA distinguishes admission-managed requests from known zero totals")
+
 
 # Every enabled regular container contributes to utilization denominators.
 for enabled in ("true", "false"):
@@ -242,6 +254,9 @@ for enabled in ("true", "false"):
         "global.size=large",
         "agent-pulse-tag-scoring-worker.containers.sidecar.resources=null",
         f"agent-pulse-tag-scoring-worker.containers.sidecar.enabled={enabled}",
+        "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.cpu=100m",
+        "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.memory=256Mi",
+        values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-no-default-resources.yaml",
     )
     if enabled == "true":
         assert result.returncode == 0, result.stderr
@@ -258,6 +273,9 @@ for enabled in ("true", "false"):
         f"{endpoint}=https://inference.example/v1",
         "global.size=large",
         f"global.enableTestSidecar={enabled}",
+        "agent-pulse-tag-scoring-worker.sizing.default.resources=null",
+        "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.cpu=100m",
+        "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.requests.memory=256Mi",
         values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-templated-sidecar.yaml",
     )
     if enabled == "true":
@@ -275,7 +293,7 @@ result = render(
     f"{endpoint}=https://inference.example/v1",
     "global.size=large",
     "agent-pulse-tag-scoring-worker.autoscaling.keda.enabled=true",
-    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-null-resources.yaml",
+    values_file=ROOT / "charts/operator-wandb/tests/fixtures/agent-lens-no-default-resources.yaml",
 )
 assert result.returncode == 0, result.stderr
 assert f"{SOURCES[1]}templates/hpa.yaml" not in result.stdout
@@ -288,7 +306,7 @@ result = render(
     *worker_settings,
     f"{endpoint}=https://inference.example/v1",
     "global.size=large",
-    "agent-pulse-tag-scoring-worker.containers.sidecar.resources.requests.cpu=0",
+    "agent-pulse-tag-scoring-worker.containers.sidecar.resources.requests.cpu=0m",
 )
 assert result.returncode == 0, result.stderr
 assert "HPA requires admitted cpu requests" not in result.stdout
@@ -296,8 +314,8 @@ result = render(
     *worker_settings,
     f"{endpoint}=https://inference.example/v1",
     "global.size=large",
-    "agent-pulse-tag-scoring-worker.resources.requests.cpu=0",
-    "agent-pulse-tag-scoring-worker.containers.sidecar.resources.requests.cpu=0",
+    "agent-pulse-tag-scoring-worker.resources.requests.cpu=0m",
+    "agent-pulse-tag-scoring-worker.containers.sidecar.resources.requests.cpu=0m",
 )
 assert result.returncode != 0
 assert "HPA requires a positive total cpu request" in result.stderr, result.stderr

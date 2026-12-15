@@ -1038,7 +1038,7 @@ and `replicaCount` for manual scaling. HPA is disabled in the no-size/testing fa
 Worker resource requests (100m CPU, 256Mi memory) and limits (1 CPU, 1Gi memory)
 are inherited through `sizing.default.resources`. Selected profiles override defaults;
 explicit `resources` and container resources take precedence over the profile.
-Set `resources`, `resources.limits` or an individual quantity to `null` to remove it.
+Null or empty resource overrides retain inherited defaults, as for other services.
 Utilization-based HPA needs a request entry on every admitted container and a
 positive Pod total for each enabled metric. Zero-request sidecars are supported.
 An omitted request can inherit its limit or a namespace `LimitRange` default.

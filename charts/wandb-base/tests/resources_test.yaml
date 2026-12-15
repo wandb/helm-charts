@@ -1,7 +1,9 @@
 suite: Resource profile and explicit override precedence
 templates:
   - deployment.yaml
+  - statefulset.yaml
   - job.yaml
+  - cronjob.yaml
 set:
   containers:
     app: {}
@@ -25,18 +27,18 @@ tests:
             limits:
               cpu: '1'
               memory: 1Gi
-  - it: removes all limits when the service explicitly sets them to null
+  - it: inherits profile limits when the service sets limits to null
     set:
       resources.limits: null
       resources.requests.memory: 2Gi
     template: deployment.yaml
     asserts:
-      - notExists:
-          path: spec.template.spec.containers[0].resources.limits
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 2Gi
-  - it: omits a null quantity rather than rendering it as zero
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            cpu: '1'
+            memory: 1Gi
+  - it: inherits a profile quantity when its service override is null
     set:
       resources.limits.memory: null
       resources.requests.memory: 2Gi
@@ -46,6 +48,7 @@ tests:
           path: spec.template.spec.containers[0].resources.limits
           value:
             cpu: '1'
+            memory: 1Gi
   - it: keeps container overrides above service and profile resources
     set:
       resources.limits.memory: 2Gi
@@ -57,7 +60,7 @@ tests:
           value:
             cpu: '1'
             memory: 3Gi
-  - it: lets container nulls remove service limits
+  - it: inherits service limits when a container quantity is null
     set:
       resources.limits.memory: 2Gi
       containers.app.resources.limits.memory: null
@@ -67,14 +70,16 @@ tests:
           path: spec.template.spec.containers[0].resources.limits
           value:
             cpu: '1'
+            memory: 2Gi
   - it: does not leak a container override into its sibling
     set:
       containers.sidecar: {}
-      containers.app.resources.limits.memory: null
+      containers.app.resources.limits.memory: 3Gi
     template: deployment.yaml
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources.limits.memory
+          value: 3Gi
       - equal:
           path: spec.template.spec.containers[1].resources.limits.memory
           value: 1Gi
@@ -108,7 +113,7 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.cpu
           value: '0'
-  - it: lets a container add one limit after the service removed the inherited limit group
+  - it: merges container limits with inherited limits after a service null
     template: deployment.yaml
     set:
       resources.limits: null
@@ -117,18 +122,19 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].resources.limits
           value:
+            cpu: '1'
             memory: 3Gi
-  - it: removes request groups as well as limit groups
+  - it: inherits profile requests when the service request group is null
     template: deployment.yaml
     set:
       resources.requests: null
     asserts:
-      - notExists:
-          path: spec.template.spec.containers[0].resources.requests
       - equal:
-          path: spec.template.spec.containers[0].resources.limits.memory
-          value: 1Gi
-  - it: applies the same null removal to Job containers
+          path: spec.template.spec.containers[0].resources.requests
+          value:
+            cpu: 100m
+            memory: 256Mi
+  - it: preserves null inheritance for Job containers
     template: job.yaml
     set:
       jobs.example.containers.app.resources.limits.memory: null
@@ -137,18 +143,104 @@ tests:
           path: spec.template.spec.containers[0].resources.limits
           value:
             cpu: '1'
-  - it: removes all inherited resources for a service whole-map null
+            memory: 1Gi
+  - it: inherits profile resources for a service whole-map null
     template: deployment.yaml
     set:
       resources: null
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources
-  - it: removes all inherited resources for a container whole-map null
+          value:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+  - it: inherits service and profile resources for a container whole-map null
     template: deployment.yaml
     set:
       resources.limits.memory: 2Gi
       containers.app.resources: null
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+  - it: inherits resources with a whole-map null for StatefulSet
+    template: statefulset.yaml
+    set:
+      resources: null
+      kind: Statefulset
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+  - it: inherits resources with a whole-map null for Job
+    template: job.yaml
+    set:
+      resources: null
+      jobs.example.containers.app: {}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+  - it: inherits resources with a whole-map null for CronJob
+    template: cronjob.yaml
+    set:
+      resources: null
+      cronJobs.example.schedule: '* * * * *'
+      cronJobs.example.containers.app: {}
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+  - it: keeps init containers independent of regular-container sizing
+    template: deployment.yaml
+    set:
+      resources: null
+      initContainers.setup.resources: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+      - notExists:
+          path: spec.template.spec.initContainers[0].resources
+  - it: preserves numeric-zero fallback rather than changing legacy merge semantics
+    template: deployment.yaml
+    set:
+      resources.requests.cpu: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: 100m

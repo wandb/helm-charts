@@ -12,32 +12,12 @@
   {{- if $enabled -}}true{{- else -}}false{{- end -}}
 {{- end -}}
 
-{{/* Merge resource-bearing layers from lowest to highest precedence.
-     Preserve removal markers until every layer has been applied. */}}
+{{/* Preserve legacy precedence: container, service, then sizing defaults.
+     Null and empty resource overrides inherit rather than remove defaults. */}}
 {{- define "wandb-base.containerResources" -}}
   {{- $resources := dict -}}
-  {{- range $layer := . -}}
-    {{- if hasKey $layer "resources" -}}
-      {{- if kindIs "invalid" $layer.resources -}}
-        {{- $resources = dict -}}
-      {{- else -}}
-        {{- $resources = mergeOverwrite $resources (deepCopy $layer.resources) -}}
-      {{- end -}}
-    {{- end -}}
-  {{- end -}}
-  {{- range $resourceType, $quantities := $resources -}}
-    {{- if kindIs "invalid" $quantities -}}
-      {{- $_ := unset $resources $resourceType -}}
-    {{- else -}}
-      {{- range $name, $quantity := $quantities -}}
-        {{- if kindIs "invalid" $quantity -}}
-          {{- $_ := unset $quantities $name -}}
-        {{- end -}}
-      {{- end -}}
-      {{- if empty $quantities -}}
-        {{- $_ := unset $resources $resourceType -}}
-      {{- end -}}
-    {{- end -}}
+  {{- range $layer := reverse . -}}
+    {{- $resources = merge $resources (deepCopy (default dict $layer.resources)) -}}
   {{- end -}}
 {{- toYaml $resources -}}
 {{- end -}}
