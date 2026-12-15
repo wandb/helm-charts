@@ -1,18 +1,34 @@
+{{/* Match the container enablement used by Pod rendering and validation. */}}
+{{- define "wandb-base.containerEnabled" -}}
+  {{- $enabled := true -}}
+  {{- if hasKey .container "enabled" -}}
+    {{- $enabledValue := .container.enabled -}}
+    {{- if kindIs "string" $enabledValue -}}
+      {{- $enabled = eq (tpl $enabledValue .root | trim) "true" -}}
+    {{- else -}}
+      {{- $enabled = $enabledValue -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $enabled -}}true{{- else -}}false{{- end -}}
+{{- end -}}
+
+{{/* Preserve legacy precedence: container, service, then sizing defaults.
+     Null and empty resource overrides inherit rather than remove defaults. */}}
+{{- define "wandb-base.containerResources" -}}
+  {{- $resources := dict -}}
+  {{- range $layer := reverse . -}}
+    {{- $resources = merge $resources (deepCopy (default dict $layer.resources)) -}}
+  {{- end -}}
+{{- toYaml $resources -}}
+{{- end -}}
+
 {{/*
   wandb-base.containers should be passed a dict with key `containers` containing the map of containers and a key `root`
   containing the . from the calling context
 */}}
 {{- define "wandb-base.containers" -}}
   {{- range $containerName, $containerSource := .containers -}}
-    {{- $enabled := true -}}
-    {{- if hasKey $containerSource "enabled" -}}
-      {{- $enabledValue := $containerSource.enabled -}}
-      {{- if kindIs "string" $enabledValue -}}
-        {{- $enabled = eq (tpl $enabledValue $.root | trim) "true" -}}
-      {{- else -}}
-        {{- $enabled = $enabledValue -}}
-      {{- end -}}
-    {{- end -}}
+    {{- $enabled := eq (include "wandb-base.containerEnabled" (dict "container" $containerSource "root" $.root)) "true" -}}
     {{- if $enabled -}}
       {{- $globalOptOutEnv := false -}}
       {{- $globalOptOutVolumes := false -}}
@@ -52,13 +68,9 @@
       {{- $_ = set $container "env" (merge (default (dict) ($container.env)) (default (dict) ($.root.Values.env)) $.root.Values.extraEnv $globalEnv $globalExtraEnv) -}}
       {{- $_ = set $container "root" $.root -}}
       {{- if eq $.source "containers" }}
-        {{/* Merge in resources from .Values.resources to support legacy chart values */}}
-        {{- $_ = set $container "resources" (merge (default (dict) ($container.resources)) (default (dict) ($.root.Values.resources))) -}}
-
         {{- $sizingInfo := fromYaml (include "wandb-base.sizingInfo" $.root) -}}
-        {{- if $sizingInfo -}}
-          {{- $_ = set $container "resources" (merge (default (dict) ($container.resources)) (default (dict) ($sizingInfo.resources))) -}}
-        {{- end -}}
+        {{- $resourceLayers := list (dict "resources" $sizingInfo.resources) $.root.Values $containerSource -}}
+        {{- $_ = set $container "resources" (include "wandb-base.containerResources" $resourceLayers | fromYaml) -}}
 
         {{- if $sizingInfo.env }}
           {{- $_ = set $container "env" (merge (default (dict) ($container.env)) (default (dict) ($sizingInfo.env))) -}}
