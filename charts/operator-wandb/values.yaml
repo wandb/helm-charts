@@ -4024,6 +4024,9 @@ agent-pulse:
 
 # Same Agent Lens image as Pulse, running the Go tag consumer rather than the API.
 agent-pulse-tag-scoring-worker:
+  # Let Kubernetes default unresolved null requests from limits or admission policy.
+  # Other services retain the shared chart's legacy resource rendering.
+  omitNullResourceQuantities: true
   # Omit install to follow agent-lens.install; only false is a supported override.
   image:
     repository: wandb/agent-pulse
@@ -4033,8 +4036,7 @@ agent-pulse-tag-scoring-worker:
     env: true
   replicaCount: 1
   autoscaling:
-    horizontal:
-      enabled: false
+    horizontal: {}
     vertical:
       enabled: false
     keda:
@@ -4102,14 +4104,53 @@ agent-pulse-tag-scoring-worker:
   volumes:
     - name: temp-dir
       emptyDir: {}
-  # Initial Go-worker resources; qualify capacity in Dedicated QA.
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: "1"
-      memory: 1Gi
+  # Follow the installation t-shirt size unless overridden for this worker.
+  size: ""
+  sizing:
+    default:
+      # Initial Go-worker resources; qualify capacity in Dedicated QA.
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: "1"
+          memory: 1Gi
+    # Keep the worker's 256Mi request; wandb-base sets 128Mi for testing.
+    testing:
+      resources:
+        requests:
+          memory: 256Mi
+    small:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 1
+          maxReplicas: 4
+    medium:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 1
+          maxReplicas: 6
+    large:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 2
+          maxReplicas: 10
+    xlarge:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 2
+          maxReplicas: 15
+    xxlarge:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 2
+          maxReplicas: 20
   # The worker exposes no HTTP listener. Do not use Pulse API probes or a Service.
   service:
     enabled: false
