@@ -16,8 +16,18 @@
      Null and empty resource overrides inherit rather than remove defaults. */}}
 {{- define "wandb-base.containerResources" -}}
   {{- $resources := dict -}}
-  {{- range $layer := reverse . -}}
+  {{- range $layer := reverse .layers -}}
     {{- $resources = merge $resources (deepCopy (default dict $layer.resources)) -}}
+  {{- end -}}
+  {{- if .omitNullQuantities -}}
+    {{/* Only opt-in workloads omit quantities that remain null after inheritance. */}}
+    {{- range $section := list "requests" "limits" -}}
+      {{- range $name, $quantity := index $resources $section -}}
+        {{- if kindIs "invalid" $quantity -}}
+          {{- $_ := unset (index $resources $section) $name -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
   {{- end -}}
 {{- toYaml $resources -}}
 {{- end -}}
@@ -70,7 +80,7 @@
       {{- if eq $.source "containers" }}
         {{- $sizingInfo := fromYaml (include "wandb-base.sizingInfo" $.root) -}}
         {{- $resourceLayers := list (dict "resources" $sizingInfo.resources) $.root.Values $containerSource -}}
-        {{- $_ = set $container "resources" (include "wandb-base.containerResources" $resourceLayers | fromYaml) -}}
+        {{- $_ = set $container "resources" (include "wandb-base.containerResources" (dict "layers" $resourceLayers "omitNullQuantities" $.root.Values.omitNullResourceQuantities) | fromYaml) -}}
 
         {{- if $sizingInfo.env }}
           {{- $_ = set $container "env" (merge (default (dict) ($container.env)) (default (dict) ($sizingInfo.env))) -}}
