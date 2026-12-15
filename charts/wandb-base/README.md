@@ -134,7 +134,7 @@ Resource requests and limits can be defined at multiple levels, with the followi
 
 Important notes about resource configuration:
 
-- Set a resource group or individual quantity to `null` to remove it from inherited settings. Null entries are omitted from the rendered container resources.
+- Null or empty resource overrides retain inherited defaults; they do not disable the sizing profile's requests or limits.
 
 - The configurations are merged, so the actual resulting configuration can be a combination of values set at different levels. For example, if container-specific configuration defines CPU requests but not memory limits, the memory limits might be inherited from sizing-based or chart-level resources.
 - In multi-container pods, if no container-level resources are set, all containers in the pod will get the same resource requests and limits (inherited from sizing or chart-level). This is likely not what you want, as different containers often have different resource needs. Always specify container-specific resources for multi-container pods.

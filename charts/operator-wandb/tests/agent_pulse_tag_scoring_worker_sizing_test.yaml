@@ -292,23 +292,26 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.cpu
           value: 500m
-  - it: preserves removed limits with a memory request above the former default limit
+  - it: inherits profile limits when the service limit group is null
     template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
     set:
       global.size: large
       agent-pulse-tag-scoring-worker.autoscaling.horizontal.enabled: false
-      agent-pulse-tag-scoring-worker.resources.requests.memory: 2Gi
+      agent-pulse-tag-scoring-worker.resources.requests.memory: 512Mi
       agent-pulse-tag-scoring-worker.resources.limits: null
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
-          value: 2Gi
-      - notExists:
+          value: 512Mi
+      - equal:
           path: spec.template.spec.containers[0].resources.limits
-  - it: preserves a removed memory limit while retaining the default CPU limit
+          value:
+            cpu: '1'
+            memory: 1Gi
+  - it: inherits a profile limit when its service quantity is null
     template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
     set:
-      agent-pulse-tag-scoring-worker.resources.requests.memory: 2Gi
+      agent-pulse-tag-scoring-worker.resources.requests.memory: 512Mi
       agent-pulse-tag-scoring-worker.resources.limits.memory: null
     asserts:
       - equal:
@@ -316,9 +319,10 @@ tests:
           value:
             requests:
               cpu: 100m
-              memory: 2Gi
+              memory: 512Mi
             limits:
               cpu: '1'
+              memory: 1Gi
   - it: retains the default CPU limit with an explicit memory limit
     template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
     set:
@@ -446,7 +450,7 @@ tests:
             limits:
               cpu: '1'
               memory: 3Gi
-  - it: lets a container remove a profile memory limit without restoring a fallback
+  - it: inherits the selected profile limit when a container quantity is null
     template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
     set:
       global.size: large
@@ -457,5 +461,6 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
           value: 2Gi
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources.limits.memory
+          value: 3Gi
