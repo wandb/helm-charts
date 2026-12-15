@@ -320,3 +320,49 @@ result = render(
 assert result.returncode != 0
 assert "HPA requires a positive total cpu request" in result.stderr, result.stderr
 print("Lens HPA accepts zero sidecars with a positive Pod total and rejects all-zero totals")
+
+
+# Null quantities with no inherited value must be absent, allowing the positive
+# limit to supply Kubernetes' request default. Exercise service and container
+# overrides, both HPA states, and CPU/memory separately through real rendering.
+for metric in ("cpu", "memory"):
+    for layer in ("resources", "containers.tag-scoring-worker.resources"):
+        for hpa in ("true", "false"):
+            result = render(
+                *worker_settings,
+                f"{endpoint}=https://inference.example/v1",
+                "global.size=large",
+                "agent-pulse-tag-scoring-worker.sizing.default.resources.requests=null",
+                f"agent-pulse-tag-scoring-worker.{layer}.requests.{metric}=null",
+                f"agent-pulse-tag-scoring-worker.autoscaling.horizontal.enabled={hpa}",
+            )
+            assert result.returncode == 0, result.stderr
+            assert "HPA requires admitted" not in result.stdout
+            worker_deployment = next(
+                document for document in result.stdout.split("\n---\n")
+                if f"{SOURCES[1]}templates/deployment.yaml" in document
+            )
+            assert not re.search(r"^\s+(?:cpu|memory): null$", worker_deployment, re.MULTILINE), worker_deployment
+            assert (f"{SOURCES[1]}templates/hpa.yaml" in result.stdout) == (hpa == "true")
+print("Lens omits unresolved null CPU/memory quantities with and without HPA")
+
+
+# Null limits without inherited values are also omitted; explicit requests remain.
+result = render(
+    *worker_settings,
+    f"{endpoint}=https://inference.example/v1",
+    "global.size=large",
+    "agent-pulse-tag-scoring-worker.sizing.default.resources.limits=null",
+    "agent-pulse-tag-scoring-worker.resources.limits.cpu=null",
+    "agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.resources.limits.memory=null",
+)
+assert result.returncode == 0, result.stderr
+assert "HPA requires admitted" not in result.stdout
+worker_deployment = next(
+    document for document in result.stdout.split("\n---\n")
+    if f"{SOURCES[1]}templates/deployment.yaml" in document
+)
+assert not re.search(r"^\s+(?:cpu|memory): null$", worker_deployment, re.MULTILINE), worker_deployment
+assert "cpu: 100m" in worker_deployment, worker_deployment
+assert "memory: 256Mi" in worker_deployment, worker_deployment
+print("Lens omits unresolved null limits while preserving inherited requests")
