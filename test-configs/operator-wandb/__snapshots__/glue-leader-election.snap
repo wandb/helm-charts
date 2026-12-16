@@ -6541,64 +6541,6 @@ metadata:
     "helm.sh/hook-delete-policy": "before-hook-creation,hook-succeeded"
 automountServiceAccountToken: true
 ---
-# Source: operator-wandb/templates/app_rename_cleanup.yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: chartsnap-app-rename-cleanup
-  annotations:
-    "helm.sh/hook": pre-upgrade,post-upgrade
-    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
-    "helm.sh/hook-weight": "-5"
-data:
-  pre_upgrade.sh: |
-    #!/bin/bash
-
-    NAMESPACE="default"
-    RELEASE="chartsnap"
-    DEPLOYMENTS="app parquet weave weave-trace"
-
-    for deployment in ${DEPLOYMENTS}; do
-      output=$(kubectl -n "$NAMESPACE" get deployment "${RELEASE}-${deployment}" 2>&1)
-      status=$?
-      if [ $status -eq 0 ]; then
-        echo "Annotating deployment '${RELEASE}-${deployment}' in namespace '$NAMESPACE'..."
-        kubectl -n "$NAMESPACE" annotate deployment "${RELEASE}-${deployment}" "helm.sh/resource-policy=keep" --overwrite
-      else
-        if echo "$output" | grep -qi "(NotFound)\|not found"; then
-          echo "Deployment '${RELEASE}-${deployment}' not found; skipping annotation."
-        else
-          echo "Error checking deployment '${RELEASE}-${deployment}': $output" >&2
-          exit $status
-        fi
-      fi
-    done
-  post_upgrade.sh: |
-    #!/bin/bash
-
-    NAMESPACE="default"
-    RELEASE="chartsnap"
-    DEPLOYMENTS="app parquet weave weave-trace"
-
-    for deployment in ${DEPLOYMENTS}; do
-      output=$(kubectl -n "$NAMESPACE" get deployment "${RELEASE}-${deployment}" 2>&1)
-      status=$?
-      if [ $status -eq 0 ]; then
-        echo "Waiting for deployment '${RELEASE}-${deployment}-bc' to become available..."
-        kubectl -n "$NAMESPACE" rollout status deploy/"${RELEASE}-${deployment}-bc" || exit $?
-
-        echo "Deleting deployment '${RELEASE}-${deployment}' in namespace '$NAMESPACE'..."
-        kubectl -n "$NAMESPACE" delete deployment "${RELEASE}-${deployment}" || exit $?
-      else
-        if echo "$output" | grep -qi "(NotFound)\|not found"; then
-          echo "Deployment '${RELEASE}-${deployment}' not found; skipping delete."
-        else
-          echo "Error checking deployment '${RELEASE}-${deployment}': $output" >&2
-          exit $status
-        fi
-      fi
-    done
----
 # Source: operator-wandb/charts/appRenamePostHook/templates/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -6893,9 +6835,29 @@ spec:
       containers:
       - name: app-rename-post-hook
         command:
-        - sh
+        - bash
         - -c
-        - /cleanup-scripts/post_upgrade.sh
+        - |
+          DEPLOYMENTS="app parquet weave weave-trace"
+
+          for deployment in ${DEPLOYMENTS}; do
+            output=$(kubectl -n "$NAMESPACE" get deployment "${RELEASE}-${deployment}" 2>&1)
+            status=$?
+            if [ $status -eq 0 ]; then
+              echo "Waiting for deployment '${RELEASE}-${deployment}-bc' to become available..."
+              kubectl -n "$NAMESPACE" rollout status deploy/"${RELEASE}-${deployment}-bc" || exit $?
+
+              echo "Deleting deployment '${RELEASE}-${deployment}' in namespace '$NAMESPACE'..."
+              kubectl -n "$NAMESPACE" delete deployment "${RELEASE}-${deployment}" || exit $?
+            else
+              if echo "$output" | grep -qi "(NotFound)\|not found"; then
+                echo "Deployment '${RELEASE}-${deployment}' not found; skipping delete."
+              else
+                echo "Error checking deployment '${RELEASE}-${deployment}': $output" >&2
+                exit $status
+              fi
+            fi
+          done
         envFrom:
         env:
         - name: BUCKET_PROXY
@@ -6910,6 +6872,10 @@ spec:
           value: "true"
         - name: GORILLA_INSECURE_ALLOW_API_KEY_ADMIN_ACCESS
           value: "true"
+        - name: NAMESPACE
+          value: "default"
+        - name: RELEASE
+          value: "chartsnap"
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -6923,9 +6889,6 @@ spec:
           requests:
             cpu: 100m
             memory: 128Mi
-        volumeMounts:
-        - mountPath: /cleanup-scripts
-          name: app-rename-cleanup
       restartPolicy: Never
       serviceAccountName: chartsnap-app-rename-post-hook
       securityContext:
@@ -6951,11 +6914,6 @@ spec:
         maxSkew: 1
         topologyKey: kubernetes.io/hostname
         whenUnsatisfiable: ScheduleAnyway
-      volumes:
-      - configMap:
-          defaultMode: 493
-          name: 'chartsnap-app-rename-cleanup'
-        name: app-rename-cleanup
 ---
 # Source: operator-wandb/charts/appRenamePreHook/templates/job.yaml
 apiVersion: batch/v1
@@ -6985,9 +6943,26 @@ spec:
       containers:
       - name: app-rename-pre-hook
         command:
-        - sh
+        - bash
         - -c
-        - /cleanup-scripts/pre_upgrade.sh
+        - |
+          DEPLOYMENTS="app parquet weave weave-trace"
+
+          for deployment in ${DEPLOYMENTS}; do
+            output=$(kubectl -n "$NAMESPACE" get deployment "${RELEASE}-${deployment}" 2>&1)
+            status=$?
+            if [ $status -eq 0 ]; then
+              echo "Annotating deployment '${RELEASE}-${deployment}' in namespace '$NAMESPACE'..."
+              kubectl -n "$NAMESPACE" annotate deployment "${RELEASE}-${deployment}" "helm.sh/resource-policy=keep" --overwrite
+            else
+              if echo "$output" | grep -qi "(NotFound)\|not found"; then
+                echo "Deployment '${RELEASE}-${deployment}' not found; skipping annotation."
+              else
+                echo "Error checking deployment '${RELEASE}-${deployment}': $output" >&2
+                exit $status
+              fi
+            fi
+          done
         envFrom:
         env:
         - name: BUCKET_PROXY
@@ -7002,6 +6977,10 @@ spec:
           value: "true"
         - name: GORILLA_INSECURE_ALLOW_API_KEY_ADMIN_ACCESS
           value: "true"
+        - name: NAMESPACE
+          value: "default"
+        - name: RELEASE
+          value: "chartsnap"
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -7015,9 +6994,6 @@ spec:
           requests:
             cpu: 100m
             memory: 128Mi
-        volumeMounts:
-        - mountPath: /cleanup-scripts
-          name: app-rename-cleanup
       restartPolicy: Never
       serviceAccountName: chartsnap-app-rename-pre-hook
       securityContext:
@@ -7043,11 +7019,6 @@ spec:
         maxSkew: 1
         topologyKey: kubernetes.io/hostname
         whenUnsatisfiable: ScheduleAnyway
-      volumes:
-      - configMap:
-          defaultMode: 493
-          name: 'chartsnap-app-rename-cleanup'
-        name: app-rename-cleanup
 ---
 # Source: operator-wandb/charts/internalSignerPreHook/templates/job.yaml
 apiVersion: batch/v1

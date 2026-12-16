@@ -1,0 +1,60 @@
+suite: app-rename hook scripts
+release:
+  name: app-rename-release
+  namespace: app-rename-namespace
+templates:
+  - charts/appRenamePreHook/templates/job.yaml
+  - charts/appRenamePostHook/templates/job.yaml
+tests:
+  - it: runs the pre-hook from an inline script with no cleanup volume
+    template: charts/appRenamePreHook/templates/job.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].command[0]
+          value: bash
+      - equal:
+          path: spec.template.spec.containers[0].command[1]
+          value: -c
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NAMESPACE
+            value: app-rename-namespace
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RELEASE
+            value: app-rename-release
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: app-rename-cleanup
+          any: true
+  - it: runs the post-hook from an inline script with no cleanup volume
+    template: charts/appRenamePostHook/templates/job.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].command[0]
+          value: bash
+      - equal:
+          path: spec.template.spec.containers[0].command[1]
+          value: -c
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NAMESPACE
+            value: app-rename-namespace
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RELEASE
+            value: app-rename-release
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: app-rename-cleanup
+          any: true

@@ -1206,18 +1206,31 @@ appRenamePreHook:
     app-rename-pre-hook:
       containers:
         app-rename-pre-hook:
+          # Keep the script inline so Argo CD cannot delete a separate hook object first.
           command:
-            - sh
+            - bash
             - -c
-            - /cleanup-scripts/pre_upgrade.sh
-          volumeMounts:
-            - name: app-rename-cleanup
-              mountPath: /cleanup-scripts
-      volumes:
-        - name: app-rename-cleanup
-          configMap:
-            name: "{{ .Release.Name }}-app-rename-cleanup"
-            defaultMode: 0755
+            - |
+              DEPLOYMENTS="app parquet weave weave-trace"
+
+              for deployment in ${DEPLOYMENTS}; do
+                output=$(kubectl -n "$NAMESPACE" get deployment "${RELEASE}-${deployment}" 2>&1)
+                status=$?
+                if [ $status -eq 0 ]; then
+                  echo "Annotating deployment '${RELEASE}-${deployment}' in namespace '$NAMESPACE'..."
+                  kubectl -n "$NAMESPACE" annotate deployment "${RELEASE}-${deployment}" "helm.sh/resource-policy=keep" --overwrite
+                else
+                  if echo "$output" | grep -qi "(NotFound)\|not found"; then
+                    echo "Deployment '${RELEASE}-${deployment}' not found; skipping annotation."
+                  else
+                    echo "Error checking deployment '${RELEASE}-${deployment}': $output" >&2
+                    exit $status
+                  fi
+                fi
+              done
+          env:
+            NAMESPACE: "{{ .Release.Namespace }}"
+            RELEASE: "{{ .Release.Name }}"
   image:
     repository: alpine/k8s
     tag: 1.31.12
@@ -1245,18 +1258,34 @@ appRenamePostHook:
     app-rename-post-hook:
       containers:
         app-rename-post-hook:
+          # Keep the script inline so Argo CD cannot delete a separate hook object first.
           command:
-            - sh
+            - bash
             - -c
-            - /cleanup-scripts/post_upgrade.sh
-          volumeMounts:
-            - name: app-rename-cleanup
-              mountPath: /cleanup-scripts
-      volumes:
-        - name: app-rename-cleanup
-          configMap:
-            name: "{{ .Release.Name }}-app-rename-cleanup"
-            defaultMode: 0755
+            - |
+              DEPLOYMENTS="app parquet weave weave-trace"
+
+              for deployment in ${DEPLOYMENTS}; do
+                output=$(kubectl -n "$NAMESPACE" get deployment "${RELEASE}-${deployment}" 2>&1)
+                status=$?
+                if [ $status -eq 0 ]; then
+                  echo "Waiting for deployment '${RELEASE}-${deployment}-bc' to become available..."
+                  kubectl -n "$NAMESPACE" rollout status deploy/"${RELEASE}-${deployment}-bc" || exit $?
+
+                  echo "Deleting deployment '${RELEASE}-${deployment}' in namespace '$NAMESPACE'..."
+                  kubectl -n "$NAMESPACE" delete deployment "${RELEASE}-${deployment}" || exit $?
+                else
+                  if echo "$output" | grep -qi "(NotFound)\|not found"; then
+                    echo "Deployment '${RELEASE}-${deployment}' not found; skipping delete."
+                  else
+                    echo "Error checking deployment '${RELEASE}-${deployment}': $output" >&2
+                    exit $status
+                  fi
+                fi
+              done
+          env:
+            NAMESPACE: "{{ .Release.Namespace }}"
+            RELEASE: "{{ .Release.Name }}"
   image:
     repository: alpine/k8s
     tag: 1.31.12
