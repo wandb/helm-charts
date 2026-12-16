@@ -199,7 +199,7 @@ observability:
 
 {{/* Keep custom repositories and version overrides independent of the bundled image. */}}
 {{- define "bufstream.image" -}}
-{{- $image := printf "%s:%s" .Values.bufstream.image.repository .Values.bufstream.image.tag -}}
+{{- $image := printf "%s:%v" .Values.bufstream.image.repository .Values.bufstream.image.tag -}}
 {{- if eq $image "us-docker.pkg.dev/buf-images-1/bufstream-public/images/bufstream:0.3.5" -}}
   {{- printf "%s@sha256:2294498adb1fb70f0fe20ed9dd32aa64bf45aa68fc5f49de492bcf5acccc51be" $image -}}
 {{- else -}}
