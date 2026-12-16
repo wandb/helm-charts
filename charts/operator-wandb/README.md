@@ -72,6 +72,13 @@ other workers and subsequent re-enablement. This chart configures operator-v1;
 Operator v2 requires a separate application in the server manifest in
 `wandb/core/onprem/server-manifest`.
 
+## Upgrading to 0.45.17
+
+Chart `0.45.17` passes `--light-runs-db` to the API or Glue migration init
+container. Upgrade the migration image to a release that accepts this flag
+before deploying the chart. Dedicated installs run the Light Runs migrations
+in the metadata database.
+
 ## Upgrading to 0.45.0
 
 ### Legacy settings migration for on-prem installations using operator-v1
