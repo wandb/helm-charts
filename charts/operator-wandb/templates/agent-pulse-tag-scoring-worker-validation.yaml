@@ -9,4 +9,44 @@
   {{- if lt (int $worker.maxConcurrentInferenceRequests) 1 -}}
     {{- fail "agent-pulse-tag-scoring-worker.maxConcurrentInferenceRequests must be at least 1" -}}
   {{- end -}}
+  {{- $context := index .Subcharts "agent-pulse-tag-scoring-worker" -}}
+  {{- $hpa := include "wandb-base.sizingInfoHorizontal" $context | fromYaml -}}
+  {{- $keda := include "wandb-base.sizingInfoKeda" $context | fromYaml -}}
+  {{- if and $hpa.enabled (not $keda.enabled) -}}
+    {{- $sizing := include "wandb-base.sizingInfo" $context | fromYaml -}}
+    {{- $containerResources := list -}}
+    {{- range $name, $container := $context.Values.containers -}}
+      {{- if eq (include "wandb-base.containerEnabled" (dict "container" $container "root" $context)) "true" -}}
+        {{- $layers := list (dict "resources" $sizing.resources) $context.Values $container -}}
+        {{- $containerResources = append $containerResources (include "wandb-base.containerResources" (dict "layers" $layers "omitNullQuantities" $context.Values.omitNullResourceQuantities) | fromYaml) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $zeroQuantity := "^[-+]?(0+([.]0*)?|[.]0+)([eE][-+]?[0-9]+|[numkKMGTPE]i?)?$" -}}
+    {{- range $metric, $target := dict "cpu" $hpa.targetCPUUtilizationPercentage "memory" $hpa.targetMemoryUtilizationPercentage -}}
+      {{- if $target -}}
+        {{- $missingRequest := false -}}
+        {{- $positiveRequest := false -}}
+        {{- range $resources := $containerResources -}}
+          {{- $requests := default dict $resources.requests -}}
+          {{- $limits := default dict $resources.limits -}}
+          {{/* Kubernetes defaults an omitted request from its limit, but not zero. */}}
+          {{- $request := get $limits $metric -}}
+          {{- if hasKey $requests $metric -}}
+            {{- $request = get $requests $metric -}}
+          {{- end -}}
+          {{- if not (or (hasKey $requests $metric) (hasKey $limits $metric)) -}}
+            {{- $missingRequest = true -}}
+          {{- else if and (not (empty $request)) (not (regexMatch $zeroQuantity (toString $request))) -}}
+            {{- $positiveRequest = true -}}
+          {{- end -}}
+        {{- end -}}
+        {{- if $missingRequest -}}
+          {{/* Admission may supply requests; do not reject namespace-managed resources. */}}
+          {{- printf "# NOTE: Agent Lens HPA requires admitted %s requests with a positive Pod total. Configure resource requests or namespace defaults, or disable autoscaling.horizontal.enabled.\n" $metric -}}
+        {{- else if not $positiveRequest -}}
+          {{- fail (printf "agent-pulse-tag-scoring-worker HPA requires a positive total %s request; retain requests or disable autoscaling.horizontal.enabled" $metric) -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
