@@ -1,0 +1,976 @@
+suite: Agent Pulse tag scoring worker
+templates:
+  - charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+  - charts/agent-pulse-tag-scoring-worker/templates/service.yaml
+  - templates/agent-pulse-tag-scoring-worker-validation.yaml
+  - templates/weave-trace.yaml
+  - charts/weave-trace/templates/deployment.yaml
+  - templates/kafka.yaml
+release:
+  name: customer-a
+  namespace: customer-a
+set:
+  agent-lens.install: true
+  agent-pulse.install: false
+  agent-pulse-tag-scoring-worker.image.tag: test-release
+  agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL: https://inference.example/v1
+  global.mysql.agentLens.connectionSecret: lens-connections
+  global.kafka.brokerHost: kafka.example
+  weave-trace.install: true
+tests:
+  - it: preserves the explicit inference URL literal
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BASE_URL
+            value: https://inference.example/v1
+  - it: wires Serverless model and customer credentials without exposing Secret values
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.env:
+        SERVERLESS_INFERENCE_BASE_URL: https://api.inference.wandb.ai
+        SERVERLESS_INFERENCE_MODEL: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B
+        SERVERLESS_INFERENCE_WANDB_API_KEY:
+          valueFrom:
+            secretKeyRef:
+              name: agent-lens-inference
+              key: api-key
+        SERVERLESS_INFERENCE_BILLING_PROJECT:
+          valueFrom:
+            secretKeyRef:
+              name: agent-lens-inference
+              key: billing-project
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BASE_URL
+            value: https://api.inference.wandb.ai
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_MODEL
+            value: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_WANDB_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: agent-lens-inference
+                key: api-key
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BILLING_PROJECT
+            valueFrom:
+              secretKeyRef:
+                name: agent-lens-inference
+                key: billing-project
+  - it: preserves an explicitly required endpoint Secret reference
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL:
+        valueFrom:
+          secretKeyRef:
+            name: lens-inference
+            key: endpoint
+            optional: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: lens-inference
+                key: endpoint
+                optional: false
+  - it: runs the worker through the CA entrypoint with no HTTP probe
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.extraEnv.GORILLA_ADMIN_API_KEY: must-not-be-inherited
+      global.caCertsConfigMap: customer-roots
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [/usr/local/bin/wandb-entrypoint]
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [/app/bin/tag-scoring-worker]
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 65534
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe
+      - notExists:
+          path: spec.template.spec.initContainers
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: temp-dir
+            emptyDir: {}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: wandb-ca-certs-user
+            configMap:
+              name: customer-roots
+              optional: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GORILLA_ADMIN_API_KEY
+            value: must-not-be-inherited
+      - matchSnapshot: {}
+  - it: shares the producer broker ConfigMap and existing Lens connections
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            valueFrom:
+              configMapKeyRef:
+                name: customer-a-kafka-configmap
+                key: KAFKA_BROKER_HOST
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_HOST
+            value: ""
+            valueFrom:
+              secretKeyRef:
+                name: lens-connections
+                key: host
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_TOPIC
+            value: weave.score_agent_spans
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_MAX_CONCURRENT_REQUESTS
+            value: "16"
+  - it: accepts inference Secrets without a new inference-specific values contract
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.env.SERVERLESS_INFERENCE_BASE_URL:
+        valueFrom:
+          secretKeyRef:
+            name: lens-inference
+            key: SERVERLESS_INFERENCE_BASE_URL
+      agent-pulse-tag-scoring-worker.envFrom.lens-inference: secretRef
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_BASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: lens-inference
+                key: SERVERLESS_INFERENCE_BASE_URL
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            secretRef:
+              name: lens-inference
+  - it: does not render an HTTP Service
+    template: charts/agent-pulse-tag-scoring-worker/templates/service.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: enables turn events without installing the Python scoring worker
+    template: templates/weave-trace.yaml
+    set:
+      weave-trace-agent-scoring-worker.install: false
+    asserts:
+      - equal:
+          path: data.WEAVE_ENABLE_AGENT_SCORING
+          value: "true"
+  - it: disables turn events when Go Tags is opted out and Python scoring is off
+    template: templates/weave-trace.yaml
+    set:
+      agent-pulse-tag-scoring-worker.install: false
+      weave-trace-agent-scoring-worker.install: false
+    asserts:
+      - equal:
+          path: data.WEAVE_ENABLE_AGENT_SCORING
+          value: "false"
+  - it: preserves Python scoring event production when Go Tags is opted out
+    template: templates/weave-trace.yaml
+    set:
+      agent-pulse-tag-scoring-worker.install: false
+      weave-trace-agent-scoring-worker.install: true
+    asserts:
+      - equal:
+          path: data.WEAVE_ENABLE_AGENT_SCORING
+          value: "true"
+  - it: requires the Trace producer
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
+    set:
+      weave-trace.install: false
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker requires weave-trace.install=true to produce completed-turn events
+  - it: accepts bundled Bufstream
+    template: templates/weave-trace.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: false
+      bufstream.install: true
+    asserts:
+      - equal:
+          path: data.KAFKA_BROKER_HOST
+          value: bufstream.customer-a.svc.cluster.local
+  - it: requires an explicit worker image version
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.image.tag: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker requires an explicit image.tag or image.digest
+  - it: requires a nonempty Lens database when sharing MySQL
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.mysql.agentLens.connectionSecret: ""
+      global.mysql.agentLens.database: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: global.mysql.agentLens.database is required
+  - it: accepts an immutable image digest
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.repositoryPrefix: ""
+      agent-pulse-tag-scoring-worker.image.tag: ""
+      agent-pulse-tag-scoring-worker.image.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: wandb/agent-pulse@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: permits deliberate replica and inference concurrency overrides
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.replicaCount: 2
+      agent-pulse-tag-scoring-worker.maxConcurrentInferenceRequests: 4
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SERVERLESS_INFERENCE_MAX_CONCURRENT_REQUESTS
+            value: "4"
+
+  - it: rejects unsupported offset reset modes
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
+    set:
+      agent-pulse-tag-scoring-worker.kafka.autoOffsetReset: unexpected
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker.kafka.autoOffsetReset must be earliest or latest
+  - it: rejects a zero inference budget
+    template: templates/agent-pulse-tag-scoring-worker-validation.yaml
+    set:
+      agent-pulse-tag-scoring-worker.maxConcurrentInferenceRequests: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker.maxConcurrentInferenceRequests must be at least 1
+  - it: rejects an empty consumer group
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-pulse-tag-scoring-worker.kafka.consumerGroupID: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: agent-pulse-tag-scoring-worker.kafka.consumerGroupID is required
+
+  - it: selects the same legacy ClickHouse database as Trace
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      global.mysql.agentLens.connectionSecret: lens-connections
+      global.weaveTrace.clickhouseSource: legacy
+      global.clickhouse.database: customer_trace
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WF_CLICKHOUSE_DATABASE
+            value: customer_trace
+  - it: selects the same OLAP ClickHouse database as Trace
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      global.mysql.agentLens.connectionSecret: lens-connections
+      global.weaveTrace.clickhouseSource: olap
+      global.olap.weaveTrace.enabled: true
+      global.olap.weaveTrace.database: olap_customer_trace
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WF_CLICKHOUSE_DATABASE
+            value: olap_customer_trace
+  - it: preserves a database name from a ConfigMap
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse.image.tag: test-release
+      global.mysql.agentLens.connectionSecret: lens-connections
+      global.weaveTrace.clickhouseSource: legacy
+      global.clickhouse.database:
+        valueFrom:
+          configMapKeyRef:
+            name: trace-settings
+            key: database
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WF_CLICKHOUSE_DATABASE
+            valueFrom:
+              configMapKeyRef:
+                name: trace-settings
+                key: database
+
+  - it: wires the existing Kafka credential references
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.kafka.passwordSecret.name: kafka-client-credentials
+      global.kafka.passwordSecret.passwordKey: worker-password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_USER
+            valueFrom:
+              configMapKeyRef:
+                name: customer-a-kafka-configmap
+                key: KAFKA_CLIENT_USER
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: kafka-client-credentials
+                key: worker-password
+                optional: true
+  - it: uses credentials for the default bundled SASL listener
+    template: templates/kafka.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: true
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.KAFKA_CLIENT_USER
+          value: wandb
+      - notExists:
+          path: data.KAFKA_TAG_SCORING_CLIENT_USER
+  - it: uses the generated password Secret by default
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: customer-a-kafka
+                key: KAFKA_CLIENT_PASSWORD
+                optional: true
+
+  - it: reuses full Trace legacy connection references
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse-tag-scoring-worker.image.tag: test-release
+      global.mysql.agentLens.connectionSecret: lens-mysql
+      global.weaveTrace.clickhouseSource: legacy
+      global.clickhouse.host:
+        valueFrom: &case27_ref001
+          configMapKeyRef:
+            name: shared-trace
+            key: host
+      global.clickhouse.port:
+        valueFrom: &case27_ref002
+          configMapKeyRef:
+            name: shared-trace
+            key: port
+      global.clickhouse.database:
+        valueFrom: &case27_ref003
+          configMapKeyRef:
+            name: shared-trace
+            key: database
+      global.clickhouse.user:
+        valueFrom: &case27_ref004
+          secretKeyRef:
+            name: shared-trace-identity
+            key: user
+      global.clickhouse.password:
+        valueFrom: &case27_ref005
+          secretKeyRef:
+            name: shared-trace-identity
+            key: password
+    asserts:
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_HOST
+          valueFrom: *case27_ref001
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_PORT
+          valueFrom: *case27_ref002
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_DATABASE
+          valueFrom: *case27_ref003
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_USER
+          valueFrom: *case27_ref004
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_PASS
+          valueFrom: *case27_ref005
+
+  - it: reuses full Trace olap connection references
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      agent-lens.install: true
+      agent-pulse-tag-scoring-worker.image.tag: test-release
+      global.mysql.agentLens.connectionSecret: lens-mysql
+      global.weaveTrace.clickhouseSource: olap
+      global.olap.weaveTrace.enabled: true
+      global.olap.weaveTrace.host:
+        valueFrom: &case28_ref001
+          configMapKeyRef:
+            name: shared-trace
+            key: host
+      global.olap.weaveTrace.port:
+        valueFrom: &case28_ref002
+          configMapKeyRef:
+            name: shared-trace
+            key: port
+      global.olap.weaveTrace.database:
+        valueFrom: &case28_ref003
+          configMapKeyRef:
+            name: shared-trace
+            key: database
+      global.olap.weaveTrace.user:
+        valueFrom: &case28_ref004
+          secretKeyRef:
+            name: shared-trace-identity
+            key: user
+      global.olap.weaveTrace.password:
+        valueFrom: &case28_ref005
+          secretKeyRef:
+            name: shared-trace-identity
+            key: password
+    asserts:
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_HOST
+          valueFrom: *case28_ref001
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_PORT
+          valueFrom: *case28_ref002
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_DATABASE
+          valueFrom: *case28_ref003
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_USER
+          valueFrom: *case28_ref004
+    - contains:
+        path: spec.template.spec.containers[0].env
+        content:
+          name: WF_CLICKHOUSE_PASS
+          valueFrom: *case28_ref005
+  - it: retains external credentials regardless of unused bundled plaintext listener
+    template: templates/kafka.yaml
+    set:
+      kafka.install: true
+      kafka.listeners.client.protocol: PLAINTEXT
+      global.kafka.user: external-user
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.KAFKA_CLIENT_USER
+          value: external-user
+      - notExists:
+          path: data.KAFKA_TAG_SCORING_CLIENT_USER
+  - it: accepts a worker endpoint override with an unused bundled TLS listener
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.listeners.client.protocol: SASL_SSL
+      agent-pulse-tag-scoring-worker.env.KAFKA_BROKER_HOST: alternate-broker
+      agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER: external-user
+      agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_PASSWORD:
+        valueFrom:
+          secretKeyRef:
+            name: existing-kafka
+            key: one-user-password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_USER
+            value: external-user
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: existing-kafka
+                key: one-user-password
+  - it: accepts a single-password key with multi-user Kafka
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.sasl.client.users: [wandb, another-user]
+      agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_PASSWORD:
+        valueFrom:
+          secretKeyRef:
+            name: existing-kafka
+            key: one-user-password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: existing-kafka
+                key: one-user-password
+  - it: accepts a shared single-password key for multi-user Kafka
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.sasl.client.users: [wandb, another-user]
+      global.kafka.passwordSecret.name: existing-kafka
+      global.kafka.passwordSecret.passwordKey: one-user-password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: existing-kafka
+                key: one-user-password
+                optional: true
+  - it: preserves external broker passwords with an unused bundled plaintext listener
+    template: templates/kafka.yaml
+    set:
+      kafka.install: true
+      kafka.listeners.client.protocol: PLAINTEXT
+      global.kafka.password: fake-password
+    documentSelector:
+      path: kind
+      value: Secret
+    asserts:
+      - equal:
+          path: data.KAFKA_CLIENT_PASSWORD
+          value: ZmFrZS1wYXNzd29yZA==
+  - it: accepts matching explicit producer and worker brokers
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set: &matching_brokers
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.env.KAFKA_BROKER_HOST: alternate-broker
+      agent-pulse-tag-scoring-worker.env.KAFKA_BROKER_HOST: alternate-broker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: alternate-broker
+  - it: delivers the explicit broker to the Trace producer pod
+    template: charts/weave-trace/templates/deployment.yaml
+    set: *matching_brokers
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: alternate-broker
+  - it: allows generated single-password app Secrets with multi-user broker credentials
+    template: templates/kafka.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      global.kafka.password: worker-password
+      kafka.sasl.client.users: [wandb, another-user]
+      kafka.sasl.client.passwords: worker-password,other-password
+    documentSelector:
+      path: kind
+      value: Secret
+    asserts:
+      - equal:
+          path: data.KAFKA_CLIENT_PASSWORD
+          value: d29ya2VyLXBhc3N3b3Jk
+  - it: preserves non-Lens external plaintext broker settings when Kafka is not installed
+    template: templates/kafka.yaml
+    set:
+      agent-lens.install: false
+      kafka.install: false
+      global.kafka.brokerHost: external-plaintext-broker
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.KAFKA_CLIENT_USER
+          value: ""
+      - notExists:
+          path: data.KAFKA_TAG_SCORING_CLIENT_USER
+  - it: honors container broker configuration in the producer pod
+    template: charts/weave-trace/templates/deployment.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.containers.weave-trace.env.KAFKA_BROKER_HOST: container-broker
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.KAFKA_BROKER_HOST: container-broker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: container-broker
+  - it: honors container broker configuration in the worker pod
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.containers.weave-trace.env.KAFKA_BROKER_HOST: container-broker
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.KAFKA_BROKER_HOST: container-broker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: container-broker
+  - it: honors extraEnv broker configuration in the producer pod
+    template: charts/weave-trace/templates/deployment.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.extraEnv.KAFKA_BROKER_HOST: extra-broker
+      agent-pulse-tag-scoring-worker.extraEnv.KAFKA_BROKER_HOST: extra-broker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: extra-broker
+  - it: honors extraEnv broker configuration in the worker pod
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.extraEnv.KAFKA_BROKER_HOST: extra-broker
+      agent-pulse-tag-scoring-worker.extraEnv.KAFKA_BROKER_HOST: extra-broker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: extra-broker
+  - it: honors global broker configuration in the producer pod
+    template: charts/weave-trace/templates/deployment.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      global.env.KAFKA_BROKER_HOST: global-broker
+      agent-pulse-tag-scoring-worker.globalOptOut.env: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: global-broker
+  - it: honors global broker configuration in the worker pod
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      global.env.KAFKA_BROKER_HOST: global-broker
+      agent-pulse-tag-scoring-worker.globalOptOut.env: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: global-broker
+  - it: gives container broker precedence over chart and extra environments
+    template: charts/weave-trace/templates/deployment.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.containers.weave-trace.env.KAFKA_BROKER_HOST: container-broker
+      weave-trace.env.KAFKA_BROKER_HOST: chart-broker
+      weave-trace.extraEnv.KAFKA_BROKER_HOST: extra-broker
+      agent-pulse-tag-scoring-worker.env.KAFKA_BROKER_HOST: container-broker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: container-broker
+  - it: accepts a container password reference with multi-user Kafka
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.sasl.client.users: [wandb, another-user]
+      global.kafka.passwordSecret.name: existing-kafka
+      global.kafka.passwordSecret.passwordKey: client-passwords
+      kafka.sasl.existingSecret: existing-kafka
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.KAFKA_CLIENT_PASSWORD:
+        valueFrom:
+          secretKeyRef:
+            name: existing-kafka
+            key: one-user-password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: existing-kafka
+                key: one-user-password
+  - it: honors sizing broker configuration in the producer pod
+    template: charts/weave-trace/templates/deployment.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.sizing.default.env.KAFKA_BROKER_HOST: sizing-broker
+      agent-pulse-tag-scoring-worker.sizing.default.env.KAFKA_BROKER_HOST: sizing-broker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: sizing-broker
+  - it: honors sizing broker configuration in the worker pod
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: false
+      bufstream.install: false
+      global.kafka.brokerHost: ""
+      weave-trace.sizing.default.env.KAFKA_BROKER_HOST: sizing-broker
+      agent-pulse-tag-scoring-worker.sizing.default.env.KAFKA_BROKER_HOST: sizing-broker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            value: sizing-broker
+  - it: allows an explicit alternate listener port on the bundled service
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.listeners.client.protocol: SASL_SSL
+      kafka.externalAccess.enabled: true
+      kafka.listeners.external.protocol: PLAINTEXT
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.KAFKA_BROKER_HOST: '{{ .Release.Name }}-kafka'
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.KAFKA_BROKER_PORT: "9095"
+      agent-pulse-tag-scoring-worker.containers.tag-scoring-worker.env.KAFKA_CLIENT_USER: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_PORT
+            value: "9095"
+  - it: accepts a separate single-password app Secret with the broker list key name
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.sasl.client.users: [wandb, another-user]
+      kafka.sasl.existingSecret: broker-credentials
+      global.kafka.passwordSecret.name: app-credentials
+      global.kafka.passwordSecret.passwordKey: client-passwords
+      agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_PASSWORD:
+        valueFrom:
+          secretKeyRef:
+            name: app-credentials
+            key: client-passwords
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: app-credentials
+                key: client-passwords
+  - it: accepts an inherited single-password app Secret separate from broker credentials
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.sasl.client.users: [wandb, another-user]
+      kafka.sasl.existingSecret: broker-credentials
+      global.kafka.passwordSecret.name: app-credentials
+      global.kafka.passwordSecret.passwordKey: client-passwords
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: app-credentials
+                key: client-passwords
+                optional: true
+  - it: allows explicitly disabling SASL while reusing a plaintext Kafka broker
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      kafka.install: true
+      global.kafka.brokerHost: ""
+      kafka.listeners.client.protocol: PLAINTEXT
+      agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_USER
+            value: ""
+  - it: reuses the generic empty username for unauthenticated Bufstream
+    template: templates/kafka.yaml
+    set:
+      kafka.install: false
+      global.kafka.brokerHost: bufstream.bufstream.svc.cluster.local
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.KAFKA_BROKER_HOST
+          value: bufstream.bufstream.svc.cluster.local
+      - equal:
+          path: data.KAFKA_CLIENT_USER
+          value: ""
+      - notExists:
+          path: data.KAFKA_TAG_SCORING_CLIENT_USER
+
+  - it: uses the shared Bufstream fallback without extra provisioning validation
+    template: templates/kafka.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: false
+      bufstream.install: false
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.KAFKA_BROKER_HOST
+          value: bufstream.bufstream.svc.cluster.local
+      - equal:
+          path: data.KAFKA_BROKER_PORT
+          value: "9092"
+  - it: passes shared broker references without interpreting listener protocols
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: true
+      kafka.listeners.client.protocol: SASL_SSL
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            valueFrom:
+              configMapKeyRef:
+                name: customer-a-kafka-configmap
+                key: KAFKA_BROKER_HOST
+  - it: preserves shared credential references without inspecting broker password lists
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: true
+      kafka.sasl.client.users: [wandb, another-user]
+      kafka.sasl.existingSecret: broker-credentials
+      global.kafka.passwordSecret.name: broker-credentials
+      global.kafka.passwordSecret.passwordKey: client-passwords
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_CLIENT_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: broker-credentials
+                key: client-passwords
+                optional: true
+  - it: preserves worker global env opt-out without validating producer broker overrides
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.kafka.brokerHost: ""
+      kafka.install: false
+      bufstream.install: false
+      global.env.KAFKA_BROKER_HOST: other-broker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KAFKA_BROKER_HOST
+            valueFrom:
+              configMapKeyRef:
+                name: customer-a-kafka-configmap
+                key: KAFKA_BROKER_HOST
