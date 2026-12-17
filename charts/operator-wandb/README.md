@@ -1094,3 +1094,8 @@ Dedicated QA before enrollment.
 The application fixes the Kafka consumer group to `weave-insights-worker`.
 A broker shared across installations needs an application-level group-isolation
 solution before enabling this worker there; Dedicated uses its own broker.
+
+For authenticated Kafka, configure `weave-insights-worker.env.KAFKA_CLIENT_USER`
+and `KAFKA_CLIENT_PASSWORD` using the existing broker ConfigMap/Secret references,
+as with Trace's Python workers. Leave both absent for Bufstream/no-auth brokers:
+Python treats even an empty username as a request to use SASL.
