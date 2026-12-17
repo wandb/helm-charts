@@ -14,8 +14,11 @@
       {{- $_ := required $error (tpl $value $ | trim) -}}
     {{- else if kindIs "map" $value -}}
       {{- $secret := dig "valueFrom" "secretKeyRef" dict $value -}}
-      {{- $_ := required $error $secret.name -}}
-      {{- $_ := required $error $secret.key -}}
+      {{- if not (and (kindIs "string" $secret.name) (kindIs "string" $secret.key)) -}}
+        {{- fail $error -}}
+      {{- end -}}
+      {{- $_ := required $error (tpl ($secret.name | default "" | toString) $ | trim) -}}
+      {{- $_ := required $error (tpl ($secret.key | default "" | toString) $ | trim) -}}
       {{- if $secret.optional -}}
         {{- fail (printf "%s must not use an optional Secret reference" $key) -}}
       {{- end -}}
@@ -27,10 +30,5 @@
 {{ include "wandb.redisEnvs" . }}
 - name: WEAVE_REDIS_URL
   value: {{ include "wandb.redis.connectionString" . | trim | quote }}
-- name: KAFKA_CLIENT_PASSWORD
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "wandb.kafka.passwordSecret" . | quote }}
-      key: {{ include "wandb.kafka.passwordSecret.passwordKey" . | quote }}
-      optional: true
+  {{/* Like Trace's Python workers, omit Kafka auth unless supplied in env. */}}
 {{- end -}}
