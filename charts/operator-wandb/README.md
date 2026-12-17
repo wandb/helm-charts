@@ -1057,3 +1057,40 @@ pods join/leave. The 30-second termination grace follows SaaS; validate draining
 and replay with representative inference latency during Dedicated QA.
 This PR does not add sampling, change judging/retry behavior, alter migrations,
 or enable QA/customers.
+
+## Insights extraction worker
+
+`weave-insights-worker` follows `agent-lens.install`; set its `install: false` to
+opt out. It runs `python -m src.workers.insights_worker` in the approved
+`wandb/weave-trace` release image, using Trace's ServiceAccount, ClickHouse and
+worker-auth Secret, and the existing Kafka/Redis configuration. It does not
+connect directly to MySQL or need a GPU. Resources/HPA follow Trace worker
+t-shirt bounds; these are initial allocations pending Dedicated QA.
+
+Supply an explicit image tag/digest and service-level `env` values for
+`SERVERLESS_INFERENCE_BASE_URL`, `EMBEDDING_BASE_URL` and `EMBEDDING_MODEL`
+(literals or required Secret references). Direct W&B chat also needs the
+`SERVERLESS_INFERENCE_WANDB_API_KEY`/`SERVERLESS_INFERENCE_BILLING_PROJECT` pair
+and a supported `SERVERLESS_INFERENCE_MODEL`. Dedicated managed inference reuses
+the tenant Secret. BYO configuration is separately owned and requires compatible
+images; a disabled URL alone does not supply BYO support.
+
+Use `http://agent-lens-insights-embedding:8080/v1` and the served model ID for
+the separately provisioned private TEI server. Do not set `OPENAI_API_KEY`: a
+missing embedding connection must not fall back to a hosted provider. The same
+endpoint/model is needed regardless of the chat provider. Pin model weights
+in the embedding deployment before storing vectors.
+
+Distillation is off and the judge trace destination is explicitly empty: the
+MT-SaaS billing project need not exist in the local Gorilla. Set
+`WEAVE_INSIGHTS_TRACE_PROJECT` only to a project in this installation if tracing
+is required. Saved project guidelines are optional: set `WEAVE_INSIGHTS_LENS_URL`
+and a required Secret reference in `WEAVE_INSIGHTS_LENS_SECRET` together, after
+provisioning the matching Pulse internal-service secret. Default empty URL skips
+these reads. No new migration job is added. Verify existing schema preparation,
+Redis budgets, Kafka partitions, inference capacity and upgrade/rollback in
+Dedicated QA before enrollment.
+
+The application fixes the Kafka consumer group to `weave-insights-worker`.
+A broker shared across installations needs an application-level group-isolation
+solution before enabling this worker there; Dedicated uses its own broker.
