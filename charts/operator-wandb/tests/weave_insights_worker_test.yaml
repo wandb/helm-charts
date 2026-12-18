@@ -1,0 +1,663 @@
+suite: Insights worker shared infrastructure and sizing
+templates:
+- charts/weave-insights-worker/templates/deployment.yaml
+- charts/weave-insights-worker/templates/hpa.yaml
+- templates/weave-trace.yaml
+- templates/weave-insights-worker-validation.yaml
+release:
+  name: customer-a
+  namespace: customer-a
+set:
+  agent-lens.install: true
+  agent-pulse.install: false
+  agent-pulse-tag-scoring-worker.install: false
+  weave-trace.install: true
+  weave-insights-worker.image.tag: test-release
+  weave-insights-worker.env.SERVERLESS_INFERENCE_BASE_URL: https://inference.example/v1
+  weave-insights-worker.env.EMBEDDING_BASE_URL: http://agent-lens-insights-embedding:8080/v1
+  weave-insights-worker.env.EMBEDDING_MODEL: Qwen/Qwen3-Embedding-0.6B
+tests:
+- it: runs the Python Insights worker with shared Trace identity and CA entrypoint
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.serviceAccountName
+      value: customer-a-weave-trace
+  - equal:
+      path: spec.template.spec.containers[0].image
+      value: wandb/weave-trace:test-release
+  - equal:
+      path: spec.template.spec.containers[0].args
+      value:
+      - python
+      - -m
+      - src.workers.insights_worker
+  - notExists:
+      path: spec.template.spec.containers[0].readinessProbe
+  - notExists:
+      path: spec.template.spec.initContainers
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WANDB_INTERNAL_SERVICE_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: weave-worker-auth
+            key: key
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SSL_CERT_FILE
+        value: /etc/ssl/certs/ca-certificates.crt
+- it: uses Redis sources and an explicit Redis URL without enabling Kafka auth
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.redis.secret.secretName: customer-redis
+    global.redis.secret.secretKey: password
+    global.redis.host: redis.example
+    global.redis.port: 6380
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_USER
+      any: true
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_PASSWORD
+      any: true
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: REDIS_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: customer-redis
+            key: password
+            optional: true
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEAVE_REDIS_URL
+        value: redis://:$(REDIS_PASSWORD)@$(REDIS_HOST):$(REDIS_PORT)$(REDIS_PARAMS)
+  - notContains:
+      path: spec.template.spec.containers[0].envFrom
+      content:
+        configMapRef:
+          name: customer-a-kafka-configmap
+  - contains:
+      path: spec.template.spec.containers[0].envFrom
+      content:
+        configMapRef:
+          name: customer-a-redis-configmap
+- it: does not inherit admin credentials or hosted embedding fallback
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.extraEnv.OPENAI_API_KEY: must-not-inherit
+    global.extraEnv.GORILLA_ADMIN_API_KEY: must-not-inherit
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: OPENAI_API_KEY
+        value: must-not-inherit
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: GORILLA_ADMIN_API_KEY
+        value: must-not-inherit
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEAVE_INSIGHTS_TRACE_PROJECT
+        value: ''
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEAVE_INSIGHTS_DISTILLATION_PROXY
+      any: true
+- it: turns on Insights event production independently of scoring
+  template: templates/weave-trace.yaml
+  asserts:
+  - equal:
+      path: data.WEAVE_ENABLE_AGENT_INSIGHTS
+      value: 'true'
+  - equal:
+      path: data.WEAVE_ENABLE_AGENT_SCORING
+      value: 'false'
+- it: keeps Insights event production off when the worker opts out
+  template: templates/weave-trace.yaml
+  set:
+    weave-insights-worker.install: false
+  asserts:
+  - equal:
+      path: data.WEAVE_ENABLE_AGENT_INSIGHTS
+      value: 'false'
+- it: applies small HPA bounds
+  template: charts/weave-insights-worker/templates/hpa.yaml
+  set:
+    global.size: small
+  asserts:
+  - equal:
+      path: spec.minReplicas
+      value: 1
+  - equal:
+      path: spec.maxReplicas
+      value: 4
+- it: applies small Python worker resources
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: small
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: '1'
+          memory: 4Gi
+        limits:
+          memory: 8Gi
+- it: applies medium HPA bounds
+  template: charts/weave-insights-worker/templates/hpa.yaml
+  set:
+    global.size: medium
+  asserts:
+  - equal:
+      path: spec.minReplicas
+      value: 1
+  - equal:
+      path: spec.maxReplicas
+      value: 6
+- it: applies medium Python worker resources
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: medium
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: '1'
+          memory: 4Gi
+        limits:
+          memory: 8Gi
+- it: applies large HPA bounds
+  template: charts/weave-insights-worker/templates/hpa.yaml
+  set:
+    global.size: large
+  asserts:
+  - equal:
+      path: spec.minReplicas
+      value: 2
+  - equal:
+      path: spec.maxReplicas
+      value: 10
+- it: applies large Python worker resources
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: large
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: '1'
+          memory: 4Gi
+        limits:
+          memory: 8Gi
+- it: applies xlarge HPA bounds
+  template: charts/weave-insights-worker/templates/hpa.yaml
+  set:
+    global.size: xlarge
+  asserts:
+  - equal:
+      path: spec.minReplicas
+      value: 2
+  - equal:
+      path: spec.maxReplicas
+      value: 15
+- it: applies xlarge Python worker resources
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: xlarge
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: '1'
+          memory: 4Gi
+        limits:
+          memory: 8Gi
+- it: applies xxlarge HPA bounds
+  template: charts/weave-insights-worker/templates/hpa.yaml
+  set:
+    global.size: xxlarge
+  asserts:
+  - equal:
+      path: spec.minReplicas
+      value: 2
+  - equal:
+      path: spec.maxReplicas
+      value: 20
+- it: applies xxlarge Python worker resources
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: xxlarge
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: '1'
+          memory: 4Gi
+        limits:
+          memory: 8Gi
+- it: preserves default profile memory floor
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: default
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests.cpu
+      value: '1'
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests.memory
+      value: 4Gi
+- it: preserves testing profile memory floor
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: testing
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests.cpu
+      value: 100m
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests.memory
+      value: 4Gi
+- it: rejects a template resolving to an empty embedding endpoint
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.env.EMBEDDING_BASE_URL: '{{ .Values.global.missingEndpoint }}'
+  asserts:
+  - failedTemplate:
+      errorPattern: weave-insights-worker.env.EMBEDDING_BASE_URL requires
+- it: preserves OLAP connection references and nondefault database
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.weaveTrace.clickhouseSource: olap
+    global.olap.weaveTrace.enabled: true
+    global.olap.weaveTrace.host: clickhouse.example
+    global.olap.weaveTrace.database: tenant_traces
+    global.olap.weaveTrace.user:
+      valueFrom:
+        secretKeyRef:
+          name: trace-db
+          key: username
+    global.olap.weaveTrace.password:
+      valueFrom:
+        secretKeyRef:
+          name: trace-db
+          key: password
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WF_CLICKHOUSE_HOST
+        value: clickhouse.example
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WF_CLICKHOUSE_DATABASE
+        value: tenant_traces
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WF_CLICKHOUSE_USER
+        valueFrom:
+          secretKeyRef:
+            name: trace-db
+            key: username
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WF_CLICKHOUSE_PASS
+        valueFrom:
+          secretKeyRef:
+            name: trace-db
+            key: password
+- it: uses Redis connection Secret fields when the installation configures one
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.redis.fromSecret: redis-connection
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: REDIS_HOST
+        value: ''
+        valueFrom:
+          secretKeyRef:
+            name: redis-connection
+            key: host
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: REDIS_PORT
+        value: ''
+        valueFrom:
+          secretKeyRef:
+            name: redis-connection
+            key: port
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: REDIS_PASSWORD
+        value: ''
+        valueFrom:
+          secretKeyRef:
+            name: redis-connection
+            key: password
+            optional: true
+- it: preserves service level resource overrides
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: large
+    weave-insights-worker.resources.requests.memory: 5Gi
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests.memory
+      value: 5Gi
+- it: uses the customer inference Secret references without provisioning new secrets
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.env.SERVERLESS_INFERENCE_WANDB_API_KEY:
+      valueFrom:
+        secretKeyRef:
+          name: agent-lens-inference
+          key: api-key
+    weave-insights-worker.env.SERVERLESS_INFERENCE_BILLING_PROJECT:
+      valueFrom:
+        secretKeyRef:
+          name: agent-lens-inference
+          key: billing-project
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SERVERLESS_INFERENCE_WANDB_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: agent-lens-inference
+            key: api-key
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SERVERLESS_INFERENCE_BILLING_PROJECT
+        valueFrom:
+          secretKeyRef:
+            name: agent-lens-inference
+            key: billing-project
+
+- it: supports existing Kafka credential references through explicit env
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    kafka.install: true
+    global.kafka.user: insights-user
+    global.kafka.passwordSecret.name: shared-broker-auth
+    global.kafka.passwordSecret.passwordKey: password
+    weave-insights-worker.env.KAFKA_CLIENT_USER:
+      valueFrom:
+        configMapKeyRef:
+          name: customer-a-kafka-configmap
+          key: KAFKA_CLIENT_USER
+    weave-insights-worker.env.KAFKA_CLIENT_PASSWORD:
+      valueFrom:
+        secretKeyRef:
+          name: shared-broker-auth
+          key: password
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_USER
+        valueFrom:
+          configMapKeyRef:
+            name: customer-a-kafka-configmap
+            key: KAFKA_CLIENT_USER
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: shared-broker-auth
+            key: password
+- it: preserves explicit external Kafka credentials without inheriting blank platform auth
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    kafka.install: false
+    weave-insights-worker.env.KAFKA_CLIENT_USER: external-user
+    weave-insights-worker.env.KAFKA_CLIENT_PASSWORD:
+      valueFrom:
+        secretKeyRef:
+          name: external-kafka
+          key: password
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_USER
+        value: external-user
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: external-kafka
+            key: password
+- it: omits a null CPU limit without discarding inherited resources
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.resources.limits.cpu: null
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[0].resources.limits.cpu
+  - equal:
+      path: spec.template.spec.containers[0].resources.limits.memory
+      value: 8Gi
+- it: applies service size before global size and explicit HPA overrides before profile defaults
+  template: charts/weave-insights-worker/templates/hpa.yaml
+  set:
+    global.size: large
+    weave-insights-worker.size: small
+    weave-insights-worker.autoscaling.horizontal.minReplicas: 3
+    weave-insights-worker.autoscaling.horizontal.maxReplicas: 7
+  asserts:
+  - equal:
+      path: spec.minReplicas
+      value: 3
+  - equal:
+      path: spec.maxReplicas
+      value: 7
+- it: service size selects its own HPA bounds
+  template: charts/weave-insights-worker/templates/hpa.yaml
+  set:
+    global.size: large
+    weave-insights-worker.size: small
+  asserts:
+  - equal:
+      path: spec.minReplicas
+      value: 1
+  - equal:
+      path: spec.maxReplicas
+      value: 4
+- it: supports digest only images
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.image.tag: ''
+    weave-insights-worker.image.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].image
+      value: wandb/weave-trace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+- it: uses the same Azure workload identity and pod label as Trace
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.defaultBucket.provider: az
+    global.defaultBucket.name: account
+    global.defaultBucket.path: container
+    global.weave-trace.fileStorage.useDefaultBucket: true
+    global.azureStorageIdentity.tenantId: tenant-id
+    global.azureStorageIdentity.clientId: client-id
+  asserts:
+  - equal:
+      path: spec.template.spec.serviceAccountName
+      value: wandb-bucket-access
+  - equal:
+      path: spec.template.metadata.labels["azure.workload.identity/use"]
+      value: 'true'
+
+- it: rejects zero cpu requests when utilization HPA is active
+  template: templates/weave-insights-worker-validation.yaml
+  set:
+    global.size: small
+    weave-insights-worker.resources.requests.cpu: '0'
+  asserts:
+  - failedTemplate:
+      errorMessage: weave-insights-worker HPA requires a positive total cpu request; retain requests or disable autoscaling.horizontal.enabled
+
+- it: rejects zero memory requests when utilization HPA is active
+  template: templates/weave-insights-worker-validation.yaml
+  set:
+    global.size: small
+    weave-insights-worker.resources.requests.memory: '0'
+  asserts:
+  - failedTemplate:
+      errorMessage: weave-insights-worker HPA requires a positive total memory request; retain requests or disable autoscaling.horizontal.enabled
+
+- it: permits zero requests when HPA is explicitly disabled
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: small
+    weave-insights-worker.autoscaling.horizontal.enabled: false
+    weave-insights-worker.resources.requests.cpu: '0'
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests.cpu
+      value: '0'
+
+- it: rejects whitespace embedding Secret name
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.env.EMBEDDING_BASE_URL:
+      valueFrom:
+        secretKeyRef:
+          key: endpoint
+          name: '   '
+  asserts:
+  - failedTemplate:
+      errorPattern: weave-insights-worker.env.EMBEDDING_BASE_URL requires
+
+- it: rejects empty rendering embedding Secret name
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.env.EMBEDDING_BASE_URL:
+      valueFrom:
+        secretKeyRef:
+          key: endpoint
+          name: '{{ .Values.global.missingSecret }}'
+  asserts:
+  - failedTemplate:
+      errorPattern: weave-insights-worker.env.EMBEDDING_BASE_URL requires
+
+- it: rejects whitespace embedding Secret key
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.env.EMBEDDING_BASE_URL:
+      valueFrom:
+        secretKeyRef:
+          name: embedding-config
+          key: '   '
+  asserts:
+  - failedTemplate:
+      errorPattern: weave-insights-worker.env.EMBEDDING_BASE_URL requires
+
+- it: rejects empty rendering embedding Secret key
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.env.EMBEDDING_BASE_URL:
+      valueFrom:
+        secretKeyRef:
+          name: embedding-config
+          key: '{{ .Values.global.missingSecret }}'
+  asserts:
+  - failedTemplate:
+      errorPattern: weave-insights-worker.env.EMBEDDING_BASE_URL requires
+
+- it: resolves valid templated embedding Secret references
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.env.EMBEDDING_BASE_URL:
+      valueFrom:
+        secretKeyRef:
+          name: '{{ .Release.Name }}-embedding'
+          key: '{{ print "endpoint" }}'
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: EMBEDDING_BASE_URL
+        valueFrom:
+          secretKeyRef:
+            name: customer-a-embedding
+            key: endpoint
+
+- it: does not activate SASL for bundled Kafka with an empty shared username
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    kafka.install: true
+    global.kafka.user: ''
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_USER
+      any: true
+- it: preserves inherited allocations when the whole resource map is null
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    global.size: small
+    weave-insights-worker.resources: null
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests
+      value:
+        cpu: '1'
+        memory: 4Gi
+
+- it: rejects a nonstring embedding Secret name
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.env.EMBEDDING_BASE_URL:
+      valueFrom:
+        secretKeyRef:
+          key: endpoint
+          name: true
+  asserts:
+  - failedTemplate:
+      errorPattern: weave-insights-worker.env.EMBEDDING_BASE_URL requires
+
+- it: rejects a nonstring embedding Secret key
+  template: charts/weave-insights-worker/templates/deployment.yaml
+  set:
+    weave-insights-worker.env.EMBEDDING_BASE_URL:
+      valueFrom:
+        secretKeyRef:
+          name: embedding-config
+          key: true
+  asserts:
+  - failedTemplate:
+      errorPattern: weave-insights-worker.env.EMBEDDING_BASE_URL requires
