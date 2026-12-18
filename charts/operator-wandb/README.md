@@ -381,6 +381,22 @@ so two independent process budgets can briefly overlap. Liveness uses
 does not restart a healthy process. Component-specific `nodeSelector`, `tolerations`, `affinity`, and
 `topologySpreadConstraints` remain supported scheduling controls.
 
+Set `mcp-server.uvicorn.limitConcurrency` to an integer from 2 through 1000
+to tune HTTP admission for the single MCP worker. Omitting it preserves the
+image default. Uvicorn counts idle keep-alive connections and the arriving
+connection. At the threshold, even a health check can receive HTTP 503.
+This setting leaves MCP tool execution budgets and worker count unchanged.
+
+```yaml
+mcp-server:
+  uvicorn:
+    limitConcurrency: 128
+```
+
+Choose a limit based on observed connections and headroom for probes. Test
+keep-alives and real requests together while monitoring HTTP 503s, memory,
+file descriptors and backend latency. Remove the override to roll back.
+
 Capacity follows `global.size`: `default`, `testing`, and `small` select `small`;
 `medium` selects `medium`; `large`, `xlarge`, and `xxlarge` select `large`.
 These select server concurrency budgets, not CPU or memory requests. Resource
