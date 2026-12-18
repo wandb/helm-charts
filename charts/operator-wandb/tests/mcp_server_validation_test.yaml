@@ -6,6 +6,48 @@ release:
   namespace: wandb-system
 
 tests:
+  - it: rejects Weave Agents without a trace backend
+    set:
+      global.weave-trace.enabled: false
+      mcp-server.install: true
+      mcp-server.image.tag: "0.4.7"
+      mcp-server.tools.profile: models-weave-agents
+    asserts:
+      - failedTemplate:
+          errorMessage: mcp-server.tools.profile=models-weave-agents requires global.weave-trace.enabled=true or traceBackend.url
+
+  - it: prevents a disabled trace backend from enabling Weave Agents
+    set:
+      global.weave-trace.enabled: true
+      mcp-server.install: true
+      mcp-server.image.tag: "0.4.7"
+      mcp-server.traceBackend.mode: disabled
+      mcp-server.tools.profile: models-weave-agents
+    asserts:
+      - failedTemplate:
+          errorMessage: mcp-server.tools.profile=models-weave-agents requires global.weave-trace.enabled=true or traceBackend.url
+
+  - it: rejects an older image-only revision without Dedicated Agents
+    set:
+      global.weave-trace.enabled: true
+      mcp-server.install: true
+      mcp-server.image.tag: "0.4.6.1"
+      mcp-server.tools.profile: models-weave-agents
+    asserts:
+      - failedTemplate:
+          errorMessage: models-weave-agents requires MCP 0.4.7 or later. Pin a compatible version tag or verified image digest
+
+  - it: keeps Agent Lens unavailable even when Weave Agents is enabled
+    set:
+      global.weave-trace.enabled: true
+      mcp-server.install: true
+      mcp-server.image.tag: "0.4.7"
+      mcp-server.tools.profile: models-weave-agents
+      mcp-server.tools.extensions: [agent-lens]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'mcp-server.tools.extensions: agent-lens is not approved for the dedicated workload by the MCP runtime contract (none is approved for Dedicated in this chart release)'
+
   - it: rejects a threshold that would refuse every incoming connection
     set:
       mcp-server.install: true

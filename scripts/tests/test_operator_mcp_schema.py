@@ -16,7 +16,7 @@ class OperatorMcpSchemaTest(unittest.TestCase):
     def test_dedicated_tool_profiles_are_exact(self) -> None:
         self.assertEqual(
             self.mcp["tools"]["properties"]["profile"]["enum"],
-            ["auto", "models-only", "models-weave"],
+            ["auto", "models-only", "models-weave", "models-weave-agents"],
         )
 
     def test_tool_extensions_are_a_typed_unique_set(self) -> None:

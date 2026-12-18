@@ -345,8 +345,8 @@ mcp-server:
     # hexadecimal characters.
     digest: ""
   tools:
-    profile: auto # auto | models-only | models-weave
-    extensions: [] # additive groups; none approved for Dedicated in 0.4.4
+    profile: auto # auto | models-only | models-weave | models-weave-agents
+    extensions: [] # no additive extensions approved for Dedicated
     aria:
       baseUrl: "" # required by, and only with, the aria extension
     agentLens:
@@ -373,18 +373,30 @@ the resolved profile, never `auto`. The exact tool set behind each profile is
 owned by the pinned MCP image and published in its release note, not by the
 chart.
 
-A tool profile is a base profile plus additive extensions
-(`WANDB_MCP_TOOL_EXTENSIONS`: `agent-lens`, `aria`, `raw-graphql`).
-`tools.extensions` is the typed way to select them and the pod always receives
-the canonical sorted set (empty when none). The chart accepts only the base
-profiles and extensions the server's runtime contract approves for the
-`dedicated` workload, so a pod can never start with a group the server refuses.
-Currently no extension is approved for Dedicated: `tools.extensions` must stay
-empty and Weave Agent, ARIA, Agent Lens, and raw GraphQL remain unavailable.
-When the contract approves one, the chart change is a one-line allowlist edit,
-and `aria` / `agent-lens` carry their service endpoints through the typed
-`tools.aria.baseUrl` / `tools.agentLens.baseUrl` values (`WB_AGENT_BASE_URL`,
-`AGENT_LENS_BASE_URL`), which are rejected from generic `env`.
+Weave Agents requires an explicit `models-weave-agents` base profile and an
+MCP image supporting Dedicated Agents (0.4.7 or later). Verify the image is
+available for your installation before upgrading. A digest overrides the tag,
+so verify the pinned digest independently. For an installation with bundled
+traces enabled, the chart derives the trace URL from `global.host`. An
+explicit `traceBackend.url` takes precedence.
+
+```yaml
+mcp-server:
+  install: true
+  image:
+    tag: "0.4.7"
+  tools:
+    profile: models-weave-agents
+    extensions: []
+  accessMode: read-only
+```
+
+Check `tools/list` for `list_weave_agents_tool` and run an authorized read
+against the configured trace backend. Read-only mode removes write tools.
+Return the profile to `auto` before rolling back to an older image.
+Keep `tools.extensions` empty. ARIA, Agent Lens and raw GraphQL remain
+unavailable on Dedicated. The chart rejects their endpoints in generic
+environment settings.
 
 Datadog labels are typed under `observability.datadog` (`service`, `env`,
 `deploymentType`). The older `datadog.enabled/mode/env/service/deploymentType`
