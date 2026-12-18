@@ -6,6 +6,14 @@
 {{- $mcp := deepCopy (index .Values "mcp-server" | default dict) -}}
 {{- if index $mcp "install" -}}
   {{- $mcpTplContext := deepCopy (index .Subcharts "mcp-server") -}}
+  {{/* Uvicorn counts the incoming connection before comparing against the limit. */}}
+  {{- $uvicorn := index $mcp "uvicorn" | default dict -}}
+  {{- if hasKey $uvicorn "limitConcurrency" -}}
+    {{- $limit := index $uvicorn "limitConcurrency" | toString -}}
+    {{- if or (not (regexMatch "^[1-9][0-9]{0,3}$" $limit)) (lt (int $limit) 2) (gt (int $limit) 1000) -}}
+      {{- fail "mcp-server.uvicorn.limitConcurrency must be an integer from 2 to 1000" -}}
+    {{- end -}}
+  {{- end -}}
   {{- $mcpEnv := index $mcp "env" | default dict -}}
   {{- $mcpExtraEnv := index $mcp "extraEnv" | default dict -}}
   {{- $mcpContainers := index $mcp "containers" | default dict -}}
@@ -240,13 +248,21 @@
   {{- $globalWeaveTrace := index .Values.global "weave-trace" | default dict -}}
   {{- $hasTraceBackend := and (eq $traceMode "auto") (or $hasTraceURL (index $globalWeaveTrace "enabled")) -}}
   {{- $resolvedToolProfile := include "wandb.resolveMcpToolProfile" (dict "profile" $toolProfile "hasTraceBackend" $hasTraceBackend) -}}
-  {{- if and (eq $resolvedToolProfile "models-weave") (not $hasTraceBackend) -}}
-    {{- fail "mcp-server.tools.profile=models-weave requires global.weave-trace.enabled=true or traceBackend.url" -}}
+  {{- $resolvedHasWeave := ne $resolvedToolProfile "models-only" -}}
+  {{- $resolvedHasAgents := eq $resolvedToolProfile "models-weave-agents" -}}
+  {{- if and $resolvedHasWeave (not $hasTraceBackend) -}}
+    {{- fail (printf "mcp-server.tools.profile=%s requires global.weave-trace.enabled=true or traceBackend.url" $resolvedToolProfile) -}}
+  {{- end -}}
+  {{/* A digest takes precedence over the tag. X.Y.Z.N images retain X.Y.Z's runtime. */}}
+  {{- if and $resolvedHasAgents (empty (index $image "digest")) -}}
+    {{- $tag := index $image "tag" | toString -}}
+    {{- $version := regexFind "^v?[0-9]+[.][0-9]+[.][0-9]+" $tag -}}
+    {{- if or (not (regexMatch "^v?[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?$" $tag)) (not (semverCompare ">=0.4.7" $version)) -}}
+      {{- fail "models-weave-agents requires MCP 0.4.7 or later. Pin a compatible version tag or verified image digest" -}}
+    {{- end -}}
   {{- end -}}
 
   {{/* Extension prerequisites follow the contract's `requires` groups. */}}
-  {{- $resolvedHasWeave := ne $resolvedToolProfile "models-only" -}}
-  {{- $resolvedHasAgents := eq $resolvedToolProfile "models-weave-agents" -}}
   {{- if and (or $hasAria $hasAgentLens) (not (and $resolvedHasWeave $resolvedHasAgents)) -}}
     {{- fail "mcp-server.tools.extensions aria and agent-lens require the models-weave-agents base profile" -}}
   {{- end -}}

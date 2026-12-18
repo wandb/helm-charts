@@ -13,6 +13,72 @@ release:
   namespace: wandb-system
 
 tests:
+  - it: opts in to read-only Weave Agents with bundled traces and a separate HTTP threshold
+    template: charts/mcp-server/templates/deployment.yaml
+    set:
+      global.host: https://customer.wandb.io/
+      global.weave-trace.enabled: true
+      mcp-server.install: true
+      mcp-server.image.tag: "0.4.7"
+      mcp-server.tools.profile: models-weave-agents
+      mcp-server.accessMode: read-only
+      mcp-server.uvicorn.limitConcurrency: 1000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WANDB_MCP_TOOL_PROFILE, value: models-weave-agents}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WANDB_MCP_TOOL_EXTENSIONS, value: ""}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WANDB_MCP_ACCESS_MODE, value: read-only}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WF_TRACE_SERVER_URL, value: https://customer.wandb.io/traces}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_LIMIT_CONCURRENCY, value: "1000"}
+
+  - it: uses an explicit trace URL with a pinned Weave Agents image digest
+    template: charts/mcp-server/templates/deployment.yaml
+    set:
+      global.weave-trace.enabled: true
+      mcp-server.install: true
+      mcp-server.image.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      mcp-server.image.tag: "0.4.6"
+      mcp-server.tools.profile: models-weave-agents
+      mcp-server.traceBackend.url: https://trace.example.com/traces
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WF_TRACE_SERVER_URL, value: https://trace.example.com/traces}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WANDB_MCP_ACCESS_MODE, value: read-write}
+
+  - it: renders a typed HTTP limit on existing images without changing the worker count
+    template: charts/mcp-server/templates/deployment.yaml
+    set:
+      mcp-server.install: true
+      mcp-server.image.tag: "0.4.3"
+      mcp-server.uvicorn.limitConcurrency: 1000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_LIMIT_CONCURRENCY, value: "1000"}
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_WORKERS}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: MCP_WORKLOAD_PROFILE, value: dedicated}
+
   - it: disables pod token mounting and separates liveness from readiness
     template: charts/mcp-server/templates/deployment.yaml
     set:
@@ -90,7 +156,7 @@ tests:
           value: 1
       - equal:
           path: spec.template.spec.containers[0].image
-          value: wandb/mcp-server:0.4.6
+          value: wandb/mcp-server:0.4.7
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: WANDB_BASE_URL, value: https://customer.wandb.io}
@@ -201,6 +267,10 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: MCP_TOOL_TIMEOUT_SECONDS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_LIMIT_CONCURRENCY}
           any: true
       - notContains:
           path: spec.template.spec.containers[0].env

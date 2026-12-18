@@ -340,13 +340,13 @@ mcp-server:
   install: true
   image:
     repository: wandb/mcp-server
-    tag: "0.4.6" # Managed Spec pins the Dedicated fleet version over this
+    tag: "0.4.7" # Managed Spec pins the Dedicated fleet version over this
     # For an immutable release, set this to sha256: followed by 64 lowercase
     # hexadecimal characters.
     digest: ""
   tools:
-    profile: auto # auto | models-only | models-weave
-    extensions: [] # additive groups; none approved for Dedicated in 0.4.4
+    profile: auto # auto | models-only | models-weave | models-weave-agents
+    extensions: [] # no additive extensions approved for Dedicated
     aria:
       baseUrl: "" # required by, and only with, the aria extension
     agentLens:
@@ -373,18 +373,30 @@ the resolved profile, never `auto`. The exact tool set behind each profile is
 owned by the pinned MCP image and published in its release note, not by the
 chart.
 
-A tool profile is a base profile plus additive extensions
-(`WANDB_MCP_TOOL_EXTENSIONS`: `agent-lens`, `aria`, `raw-graphql`).
-`tools.extensions` is the typed way to select them and the pod always receives
-the canonical sorted set (empty when none). The chart accepts only the base
-profiles and extensions the server's runtime contract approves for the
-`dedicated` workload, so a pod can never start with a group the server refuses.
-Currently no extension is approved for Dedicated: `tools.extensions` must stay
-empty and Weave Agent, ARIA, Agent Lens, and raw GraphQL remain unavailable.
-When the contract approves one, the chart change is a one-line allowlist edit,
-and `aria` / `agent-lens` carry their service endpoints through the typed
-`tools.aria.baseUrl` / `tools.agentLens.baseUrl` values (`WB_AGENT_BASE_URL`,
-`AGENT_LENS_BASE_URL`), which are rejected from generic `env`.
+Weave Agents requires an explicit `models-weave-agents` base profile and an
+MCP image supporting Dedicated Agents (0.4.7 or later). Verify the image is
+available for your installation before upgrading. A digest overrides the tag,
+so verify the pinned digest independently. For an installation with bundled
+traces enabled, the chart derives the trace URL from `global.host`. An
+explicit `traceBackend.url` takes precedence.
+
+```yaml
+mcp-server:
+  install: true
+  image:
+    tag: "0.4.7"
+  tools:
+    profile: models-weave-agents
+    extensions: []
+  accessMode: read-only
+```
+
+Check `tools/list` for `list_weave_agents_tool` and run an authorized read
+against the configured trace backend. Read-only mode removes write tools.
+Return the profile to `auto` before rolling back to an older image.
+Keep `tools.extensions` empty. ARIA, Agent Lens and raw GraphQL remain
+unavailable on Dedicated. The chart rejects their endpoints in generic
+environment settings.
 
 Datadog labels are typed under `observability.datadog` (`service`, `env`,
 `deploymentType`). The older `datadog.enabled/mode/env/service/deploymentType`
@@ -404,6 +416,22 @@ so two independent process budgets can briefly overlap. Liveness uses
 `/mcp/livez`; readiness and the Helm health hook use `/mcp/health` so saturation
 does not restart a healthy process. Component-specific `nodeSelector`, `tolerations`, `affinity`, and
 `topologySpreadConstraints` remain supported scheduling controls.
+
+Set `mcp-server.uvicorn.limitConcurrency` to an integer from 2 through 1000
+to tune HTTP admission for the single MCP worker. Omitting it preserves the
+image default. Uvicorn counts idle keep-alive connections and the arriving
+connection. At the threshold, even a health check can receive HTTP 503.
+This setting leaves MCP tool execution budgets and worker count unchanged.
+
+```yaml
+mcp-server:
+  uvicorn:
+    limitConcurrency: 128
+```
+
+Choose a limit based on observed connections and headroom for probes. Test
+keep-alives and real requests together while monitoring HTTP 503s, memory,
+file descriptors and backend latency. Remove the override to roll back.
 
 Capacity follows `global.size`: `default`, `testing`, and `small` select `small`;
 `medium` selects `medium`; `large`, `xlarge`, and `xxlarge` select `large`.
@@ -466,6 +494,39 @@ the existing Secret and restarts the API deployment. The Secret reference is
 always present, so first credentials, replacements, and removals take effect on
 restart without another Helm update. Existing inline values remain supported;
 legacy/self-managed Console retains its user-spec path.
+
+## Console-owned Security and session settings
+
+The chart creates `<release>-security-configmap` for the nine Security/GC
+switches and the session lengths. It seeds only keys already present in
+`global.extraEnv`, using their existing environment names; unset flags stay
+absent. `global.auth.sessionLengthHours` supplies `GORILLA_SESSION_LENGTH` and
+`GORILLA_GLUE_SESSION_LENGTH` as duration strings, including fractional hours.
+
+Until the ConfigMap has `wandb.ai/console-managed: "true"`, Helm continues
+rendering these inline settings. Once Console sets that annotation, Helm
+preserves the complete live data map, including empty or missing keys. This
+follows the OIDC ownership pattern and uses `helm.sh/resource-policy: keep`.
+
+The api, app, glue and parquet workloads import the ConfigMap through `envFrom`,
+the same mechanism as the OIDC ConfigMap. The Security ConfigMap is listed after
+the api/glue ConfigMaps in each `envFrom` map, so its session keys take
+precedence over the copies seeded into those ConfigMaps. Explicit env entries
+(container, service and `global.extraEnv`/`global.env` values) still win over
+`envFrom`, so user-specified overrides are unaffected.
+
+## Console-owned custom CA certificates
+
+Helm renders `global.customCACerts` into `<release>-ca-certs` with keys such as
+`customCA0.crt`. After Console marks the ConfigMap with
+`wandb.ai/console-managed: "true"`, Helm preserves its live data through
+`lookup`; unmarked ConfigMaps continue following inline values. Roll out the
+chart before Console so the ConfigMap exists for Console to patch. Argo CD
+offline templating does not resolve live `lookup`.
+On Dedicated Cloud, patch access to `<release>-ca-certs` and its consumer
+Deployments comes from the `wandb/console` chart in `wandb/deployments`
+(`ca-certs-rbac.yaml`), not `console.role`; off Dedicated, Console saves to
+user spec and needs no ConfigMap write.
 
 ## Customer-owned OIDC configuration
 
@@ -755,3 +816,296 @@ When `global.bucket.secret.secretName` is supplied, the chart keeps its existing
 external-Secret references and runtime URL expansion. It does not copy external
 credentials or create a replacement credential Secret. This change does not add
 Console ownership, lookups, or change Azure identity or ServiceAccount selection.
+
+Set `global.bucket.consoleSettingsEnabled: false` to ignore Console's bucket-settings
+snapshot and use `global.bucket` (or `global.defaultBucket` when no customer bucket
+is named) for bucket configuration. The default remains `true` to preserve existing
+self-managed behavior.
+
+## Agent Pulse on Dedicated
+
+`agent-lens.install` defaults to `false`. Set it to `true` to enable the Lens
+workloads available in this chart release (Pulse and the Go tag scoring worker). Per-service install
+settings are optional opt-outs: `agent-pulse.install: false` excludes Pulse.
+Omit the per-service setting to follow the master switch; `install: true` is not
+supported for individual Lens services, so it cannot bypass the master switch.
+
+```yaml
+agent-lens:
+  install: true
+weave-trace:
+  install: true
+# Optional exclusion:
+# agent-pulse:
+#   install: false
+```
+
+The optional workload adds the Pulse
+API/UI process and a ClusterIP Service; the tag worker is described below.
+Neither workload exposes an ingress, creates databases/users, or changes the existing migration mechanism.
+
+Before enabling it, supply an approved Agent Lens image tag/digest containing
+the [upstream base-path fix](https://github.com/wandb/agent-lens/pull/1495)
+and the [shared MySQL environment loader](https://github.com/wandb/agent-lens/pull/1586). The base-path fix is required for Trace
+endpoints served under `/traces`, including the bundled Trace service.
+
+All Lens services reuse Gorilla's MySQL host, port, user, password and CA references
+by default. Inherited credentials use Gorilla's URL-encoding convention and are
+decoded once by Lens; separate Lens override Secrets use raw credentials.
+For the inherited Gorilla connection, `global.mysql.agentLens.database` selects
+the shared Lens logical database
+(default `agent_lens`). With `connectionSecret` set, its `database` key selects
+the database for both workloads and this Helm database value is ignored.
+Provision the selected database and grant the selected MySQL user access before enabling Lens; the chart does not create it or change migration ownership.
+Custom MySQL CAs use the existing mounts and Gorilla-compatible custom TLS
+(encrypted, without chain/hostname verification). Set `MYSQL_TLS_MODE=true` to
+require verification. Without a CA, the loader uses `tls=preferred`, matching Gorilla's password-based connection configuration.
+RDS IAM token authentication is not supported by Lens: installations using it must
+provide a password-based override.
+
+For a separate MySQL connection, set `global.mysql.agentLens.connectionSecret` to
+an existing Secret with `host`, `port`, `user`, `password` and `database` keys.
+These map directly to `MYSQL_*` variables for every Lens service and replace
+Gorilla's connection settings entirely. Passwords are raw values; no URL encoding
+is needed. Optional `tlsMode` and `caCertPath` keys configure TLS for this connection.
+Use `tlsMode: "true"` for verified TLS with system roots plus any PEM referenced
+by `caCertPath`. Setting `caCertPath` without a mode selects Gorilla-compatible
+custom TLS. The Secret does not mount that file; use the existing certificate/volume
+configuration. Dedicated never emits `DATABASE_URL`; that format remains for SaaS compatibility.
+Per-service `connectionSecret` settings have moved to this umbrella setting.
+
+Changing connection settings does not copy existing Lens data. Prefer keeping
+an existing installation pointed at its current Lens database during this
+configuration migration. Before switching to a different server or logical
+database, the application/database owners must plan and complete a data cutover:
+
+- Back up the source and establish a tested restore path. Pause Lens writes and
+  workers for the final copy (or use an owner-approved replication/catch-up plan).
+- Copy the existing Lens schema and data, including migration metadata, using a
+  method supported by the source/target MySQL versions. Coordinate schema-version
+  compatibility with the application owners; provisioning an empty database or
+  running schema migrations alone does not transfer existing records.
+- Validate the destination's schema, records and application reads before
+  switching all Lens services together. Verify application writes after cutover
+  and retain the source and backups through the agreed rollback window.
+- If writes reach the new database, reconcile them before rolling back. Restoring
+  the old Secret/values alone would leave those newer writes behind.
+
+When upgrading from the old per-service connection Secret:
+
+1. Select an image containing the shared MySQL loader. It still accepts the old
+   `DATABASE_URL` configuration. If the current chart supplies `CLICKHOUSE_URL`
+   without `WF_CLICKHOUSE_DATABASE`, deploy the image and the new chart together
+   after preparing the MySQL connection.
+2. For a separate connection, have the existing secret-delivery owner populate
+   `host`, `port`, `user`, `password` and `database` in the target Secret **before**
+   changing the Helm values. Use the decoded URL components (raw password bytes),
+   with `port` set to `3306` if omitted from the old URL. Review TLS settings and
+   supply `tlsMode`/`caCertPath` and the required CA mount where needed. Keep the
+   existing Secret keys, including `DATABASE_URL`, while old consumers or rollback
+   still require them. Adding the new keys to the same Secret is supported; if
+   creating a new Secret, retain the old Secret for rollback.
+   Keep `DATABASE_URL` out of the new pods' `env` and `envFrom` sources because
+   it takes precedence over the new `MYSQL_*` settings.
+3. Remove `agent-pulse.connectionSecret` and
+   `agent-pulse-tag-scoring-worker.connectionSecret`, then set
+   `global.mysql.agentLens.connectionSecret` once to that prepared Secret.
+   Renaming the Helm value alone is insufficient: a Secret containing only
+   `DATABASE_URL` cannot start the new workloads. The override's `database` key
+   selects the logical database for every Lens service.
+4. If adopting the shared Gorilla connection instead, leave the umbrella
+   `connectionSecret` empty, remove the old per-service values, and provision the
+   database selected by `global.mysql.agentLens.database` plus the shared user's
+   grants before switching. Preserve the old Secret and values for rollback.
+
+ClickHouse reuses the complete `WF_CLICKHOUSE_*` configuration selected for Trace,
+including existing Secret/ConfigMap references; no separate Lens ClickHouse Secret
+or ConfigMap is created.
+The selected image must support Trace's `WF_CLICKHOUSE_HOST/PORT/USER/PASS/DATABASE`
+connection contract. The Go app enables HTTPS on port 8443, matching Trace; other
+ports use HTTP. The chart must not be used with an older image that only accepts
+`CLICKHOUSE_URL` and separate username/password variables.
+
+Pulse requires either the bundled Trace workload and its Service to be enabled,
+or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
+service. Supplying ClickHouse credentials alone does not provide a Trace API.
+For an external Trace service, leave `weave-trace.install` disabled and opt out of
+the tag-scoring worker, which requires Trace in the same Helm release:
+
+```yaml
+agent-pulse:
+  routing:
+    traceBaseUrl: https://trace.customer.example/traces
+agent-pulse-tag-scoring-worker:
+  install: false
+```
+
+The workload derives Gorilla and bundled Trace URLs using the installation's standard
+Service names. Override `routing.apiBaseUrl` or `routing.traceBaseUrl` when the
+installation changes them. The chart preserves global customer-CA mounts and
+runs the approved image's CA entrypoint with writable `/tmp` as UID 65534.
+`/health` is the existing process probe; deployment validation must separately
+check database, Gorilla and Trace connectivity.
+
+Pulse requires inference settings at startup, and this chart supplies none.
+Provide them through `agent-pulse.env` or `agent-pulse.envFrom` before enabling
+Pulse. This chart runs no Pulse database migrations; prepare its schema before
+enablement.
+The service image is released separately from Gorilla; select its actual published
+repository and version, accounting for `global.repositoryPrefix` where used.
+
+Pulse defaults to one replica with explicit resource requests/limits; it is not
+restricted to one pod. Override `agent-pulse.replicaCount` and
+`agent-pulse.resources` as needed. Pulse-specific t-shirt presets have not been
+qualified, so `global.size` does not automatically scale this service.
+
+The shared `wandb-base` HPA is available through
+`agent-pulse.autoscaling.horizontal`; it is disabled by default. Enabling it and
+setting `minReplicas`, `maxReplicas`, and utilization targets renders an HPA for
+the Pulse Deployment. Choose production scaling settings from service/load
+validation rather than treating the initial baseline as a capacity guarantee.
+
+`APP_ENV=production` is temporarily retained for image-only rollbacks to binaries
+predating wandb/agent-lens#1449. New binaries ignore it. Remove this compatibility
+setting after those images are no longer rollback targets.
+
+
+## Agent Pulse tag scoring worker on Dedicated
+
+`agent-pulse-tag-scoring-worker` follows the same `agent-lens.install` master
+switch as Pulse. Omit its `install` key to inherit the master switch, or set
+`agent-pulse-tag-scoring-worker.install: false` to exclude it. An existing Lens
+enrollment will include this new workload when it adopts this chart version;
+set the opt-out before upgrading if its prerequisites are not ready.
+
+The worker uses the same `wandb/agent-pulse` image as the API, with
+`/usr/local/bin/wandb-entrypoint /app/bin/tag-scoring-worker`. Set its own approved
+`image.tag` or `image.digest` explicitly. MySQL uses the same
+`global.mysql.agentLens` configuration as Pulse. The two image pins
+must select compatible application releases. Mounted customer CAs, a writable
+`/tmp`, non-root execution, and the existing Secret reloader pattern are retained.
+There is no HTTP listener, Service, ingress or HTTP probe. Schema preparation is
+unchanged and remains an application-team prerequisite.
+
+The worker reads Lens MySQL tag definitions, reads turn context from Trace
+ClickHouse and writes matching tag assignments to `conversation_tag_assignments`.
+Use the existing Trace ClickHouse cluster and Lens logical MySQL database.
+The chart supplies the full `WF_CLICKHOUSE_*` connection from the same helper as
+Trace and Pulse, including the existing credential references. Select an image
+containing the Trace-compatible connection loader before adopting this chart.
+
+An installed `weave-trace` producer and Kafka/Bufstream connectivity are required.
+The worker reads `KAFKA_BROKER_HOST` and `KAFKA_BROKER_PORT` from the existing
+`<release>-kafka-configmap`, so it uses the same broker as Trace. Configure
+`global.kafka.brokerHost` for an existing broker, or install the bundled Kafka or
+Bufstream chart. The fixed producer topic is `weave.score_agent_spans`.
+Provision/verify that topic before enabling. The worker-specific consumer group
+is `agent-pulse-tag-scoring-worker` and offset reset defaults to `latest`;
+`kafka.consumerGroupID` and `kafka.autoOffsetReset` are configurable. First
+consumption with no saved offsets starts at the end; it is not a backfill.
+Select an image containing the Go worker's [optional SASL/PLAIN support](https://github.com/wandb/agent-lens/pull/1505)
+before using an authenticated broker. The worker reads its `KAFKA_CLIENT_USER`
+from the existing Kafka ConfigMap key `KAFKA_CLIENT_USER`, and its
+`KAFKA_CLIENT_PASSWORD` from the existing Kafka password Secret (`global.kafka.passwordSecret` selects a custom name/key).
+A nonempty username enables SASL and requires a password; without a username,
+a password is unused and the existing unauthenticated Bufstream path is retained.
+A shared broker carrying multiple installations' fixed scoring topic is not a
+supported tenant-isolation setup: using a different consumer group alone does
+not isolate customer data. Provision a broker/topic boundary per installation;
+the default group is intended for that isolated-broker topology.
+
+The worker reuses the generic Kafka ConfigMap and password Secret; it creates no
+Lens-specific Kafka configuration objects or keys. Bundled Kafka inherits the
+shared username. For a plaintext Kafka listener with a nonempty shared username,
+set `agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER: ""` explicitly to disable
+SASL for this worker. Unauthenticated Bufstream already has an empty shared username.
+Like the Trace worker, this application supports plaintext connections with optional
+SASL/PLAIN credentials; it does not expose Kafka TLS or SCRAM configuration.
+For multi-user Kafka, do not pass the broker Secret's comma-separated
+`client-passwords` list as one password. Supply a single-user password key through
+the shared application Secret or `env.KAFKA_CLIENT_PASSWORD`. Existing consumers
+keep their original shared credential behavior.
+For an external SASL broker, supply the worker's username through
+`agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER` and an appropriate password
+Secret reference through `env.KAFKA_CLIENT_PASSWORD` or the shared password Secret.
+Do not put password values in Helm values. Configure matching credentials on the
+Trace producer and any other consumers when using SASL. Existing worker env
+overrides remain available for custom listener configuration. Producer and worker
+must reach the same logical broker/topic; changing the worker alone does not
+redirect Trace. Without a shared or bundled broker, configure Trace's explicit
+KAFKA_BROKER_HOST too, including matching port/auth settings. Different listener
+addresses are allowed only when they route to that same logical broker. As with
+Trace, the chart passes broker and credential settings through without inspecting
+listener protocols or password contents. Verify connectivity and authentication
+before enablement; application connection errors surface at runtime.
+
+Trace's `WEAVE_ENABLE_AGENT_SCORING` is true when this Go worker is installed or
+the existing Python agent-scoring worker is installed. Opting out of Go Tags does
+not disable the Python worker's events. No separate Python worker is required for
+Go tagging. This switches production on at rollout; it does not coordinate
+consumer readiness, so verify topic availability and initial offset behavior in QA.
+
+For CoreWeave Serverless, configure all four inference settings through the worker's
+existing `env` contract. The API key must belong to an MT-SaaS W&B/Forge identity
+with inference access and permission to use the specified MT-SaaS `entity/project`;
+the Dedicated installation's Gorilla key is not a substitute. Provision that identity,
+project, billing/access and Secret separately before enablement. The chart consumes
+an existing Secret and does not create or rotate inference keys.
+
+```yaml
+agent-pulse-tag-scoring-worker:
+  env:
+    SERVERLESS_INFERENCE_BASE_URL: https://api.inference.wandb.ai
+    SERVERLESS_INFERENCE_MODEL: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B
+    SERVERLESS_INFERENCE_WANDB_API_KEY:
+      valueFrom:
+        secretKeyRef:
+          name: agent-lens-inference
+          key: api-key
+    SERVERLESS_INFERENCE_BILLING_PROJECT:
+      valueFrom:
+        secretKeyRef:
+          name: agent-lens-inference
+          key: billing-project
+```
+
+Use a customer-specific key. The billing project selected for Dedicated may be
+shared across Dedicated installations; confirm its access and quota before enablement. The worker sends the key as an
+`Authorization: Bearer` header and the project as `OpenAI-Project`. No Secret values
+are read by Helm. The endpoint can also use a required `valueFrom.secretKeyRef`.
+The chart rejects a missing/blank endpoint or an optional endpoint reference to
+prevent the application's QA-host fallback. An endpoint supplied only through
+`envFrom` is rejected; other settings may still use `envFrom`. Kubernetes requires
+the referenced Secret keys before starting the container; the application validates
+the resolved credentials and project at startup. Verify access, billing and model
+availability before enabling a customer. BYO inference integration is separate.
+
+The worker follows the installation's `global.size`, with a service-level `size`
+override, using the same HPA pattern and replica ranges as `weave-trace-worker`:
+small 1–4, medium 1–6, large 2–10, xlarge 2–15 and xxlarge 2–20. CPU and memory
+utilization targets inherit the shared chart's 80% defaults. Explicit
+`autoscaling.horizontal` settings override the selected profile; set `enabled: false`
+and `replicaCount` for manual scaling. HPA is disabled in the no-size/testing fallback.
+
+Worker resource requests (100m CPU, 256Mi memory) and limits (1 CPU, 1Gi memory)
+are inherited through `sizing.default.resources`. Selected profiles override defaults;
+explicit `resources` and container resources take precedence over the profile.
+Null or empty resource overrides retain inherited defaults, as for other services.
+Utilization-based HPA needs a request entry on every admitted container and a
+positive Pod total for each enabled metric. Zero-request sidecars are supported.
+An omitted request can inherit its limit or a namespace `LimitRange` default.
+Missing manifest requests produce an advisory; provide admission defaults or disable
+HPA for manual scaling. Known all-zero totals are rejected.
+These are initial Go-worker values, not measured MI capacity.
+With `maxConcurrentInferenceRequests: 16`, replicas multiply that per-process
+inference budget. Verify inference quotas before selecting replica bounds.
+
+The Trace producer keys `weave.score_agent_spans` messages by conversation ID,
+falling back to trace ID, and does not pin them to one partition. Provision and
+verify enough topic partitions for the intended active consumer count; extra pods
+cannot add partition parallelism, and one hot conversation remains on one partition.
+This chart does not create or resize the topic. The consumer group rebalances as
+pods join/leave. The 30-second termination grace follows SaaS; validate draining
+and replay with representative inference latency during Dedicated QA.
+This PR does not add sampling, change judging/retry behavior, alter migrations,
+or enable QA/customers.

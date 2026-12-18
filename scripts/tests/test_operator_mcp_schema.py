@@ -16,7 +16,7 @@ class OperatorMcpSchemaTest(unittest.TestCase):
     def test_dedicated_tool_profiles_are_exact(self) -> None:
         self.assertEqual(
             self.mcp["tools"]["properties"]["profile"]["enum"],
-            ["auto", "models-only", "models-weave"],
+            ["auto", "models-only", "models-weave", "models-weave-agents"],
         )
 
     def test_tool_extensions_are_a_typed_unique_set(self) -> None:
@@ -59,6 +59,15 @@ class OperatorMcpSchemaTest(unittest.TestCase):
             self.mcp["traceBackend"]["properties"]["mode"]["enum"],
             ["auto", "disabled"],
         )
+
+    def test_only_the_http_threshold_is_configurable(self) -> None:
+        uvicorn = self.mcp["uvicorn"]
+        self.assertFalse(uvicorn["additionalProperties"])
+        self.assertEqual(set(uvicorn["properties"]), {"limitConcurrency"})
+        limit = uvicorn["properties"]["limitConcurrency"]
+        self.assertEqual(limit["type"], "integer")
+        self.assertEqual((limit["minimum"], limit["maximum"]), (2, 1000))
+        self.assertNotIn("default", limit)
 
     def test_replica_count_is_the_integer_one(self) -> None:
         self.assertEqual(self.mcp["replicaCount"], {"type": "integer", "const": 1})

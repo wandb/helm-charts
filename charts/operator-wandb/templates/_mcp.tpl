@@ -234,7 +234,7 @@ the port through JSON to preserve its Helm type.
   Dedicated is a contract change first and a one-line edit here second.
 */}}
 {{- define "wandb.mcpDedicatedToolProfiles" -}}
-{{- list "auto" "models-only" "models-weave" | toJson -}}
+{{- list "auto" "models-only" "models-weave" "models-weave-agents" | toJson -}}
 {{- end -}}
 
 {{/* Extension groups the server knows (WANDB_MCP_TOOL_EXTENSIONS values). */}}
@@ -242,7 +242,7 @@ the port through JSON to preserve its Helm type.
 {{- list "agent-lens" "aria" "raw-graphql" | toJson -}}
 {{- end -}}
 
-{{/* Extensions the runtime contract approves for the dedicated workload: none in 0.4.4. */}}
+{{/* Weave Agents is a base profile. No additive extensions are approved for Dedicated. */}}
 {{- define "wandb.mcpDedicatedToolExtensions" -}}
 {{- list | toJson -}}
 {{- end -}}
@@ -443,6 +443,11 @@ Resolves:
   value: "dedicated"
 - name: MCP_CAPACITY_CLASS
   value: {{ include "wandb.resolveMcpCapacityClass" . | trim | quote }}
+  {{- $uvicorn := index .Values "uvicorn" | default dict -}}
+  {{- if hasKey $uvicorn "limitConcurrency" }}
+- name: UVICORN_LIMIT_CONCURRENCY
+  value: {{ index $uvicorn "limitConcurrency" | int | quote }}
+  {{- end }}
 - name: MCP_TRANSPORT
   value: "http"
 - name: MCP_AUTH_DISABLED
@@ -451,12 +456,11 @@ Resolves:
   value: "false"
 - name: MCP_SEGMENT_FORWARD
   value: "true"
-  {{- if and (eq $resolvedProfile "models-weave") $hasExplicitTraceURL }}
+  {{- $usesWeave := ne $resolvedProfile "models-only" -}}
+  {{- if and $usesWeave $hasTraceBackend }}
+    {{- $bundledTraceURL := printf "%s/traces" (trimSuffix "/" (.Values.global.host | toString)) }}
 - name: WF_TRACE_SERVER_URL
-  value: {{ $explicitTraceURL | quote }}
-  {{- else if and (eq $resolvedProfile "models-weave") $hasTraceBackend }}
-- name: WF_TRACE_SERVER_URL
-  value: {{ printf "%s/traces" (trimSuffix "/" (.Values.global.host | toString)) | quote }}
+  value: {{ default $bundledTraceURL $explicitTraceURL | quote }}
   {{- end }}
 - name: WANDB_BASE_URL
   value: {{ .Values.global.host | quote }}
