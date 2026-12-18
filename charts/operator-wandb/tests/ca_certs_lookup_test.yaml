@@ -1,0 +1,90 @@
+suite: Console-owned CA certificate ConfigMap
+templates:
+  - templates/certs.yaml
+release:
+  name: customer
+  namespace: dedicated
+set:
+  global.customCACerts:
+    - "-----BEGIN CERTIFICATE-----\ninline-certificate\n-----END CERTIFICATE-----"
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr:
+        version: v1
+        resource: configmaps
+      namespaced: true
+tests:
+  - it: renders inline certificates from an unmarked live ConfigMap
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: customer-ca-certs
+            namespace: dedicated
+          data:
+            customCA0.crt: previous-certificate
+    asserts:
+      - equal:
+          path: data
+          value:
+            customCA0.crt: |-
+              -----BEGIN CERTIFICATE-----
+              inline-certificate
+              -----END CERTIFICATE-----
+      - notExists:
+          path: metadata.annotations["wandb.ai/console-managed"]
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: preserves Console-owned live data and ignores inline certificates
+    release:
+      isUpgrade: true
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: customer-ca-certs
+            namespace: dedicated
+            resourceVersion: "123"
+            annotations:
+              wandb.ai/console-managed: "true"
+          data:
+            customCA0.crt: live-certificate
+            future-key.crt: future-certificate
+    asserts:
+      - equal:
+          path: data
+          value:
+            customCA0.crt: live-certificate
+            future-key.crt: future-certificate
+      - equal:
+          path: metadata.annotations["wandb.ai/console-managed"]
+          value: "true"
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+      - notExists:
+          path: metadata.resourceVersion
+
+  - it: keeps an empty Console-owned data map empty
+    kubernetesProvider:
+      objects:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: customer-ca-certs
+            namespace: dedicated
+            annotations:
+              wandb.ai/console-managed: "true"
+          data: {}
+    asserts:
+      - equal:
+          path: data
+          value: {}
+      - equal:
+          path: metadata.annotations["wandb.ai/console-managed"]
+          value: "true"

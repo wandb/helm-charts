@@ -1,13 +1,32 @@
+{{- $name := printf "%s-ca-certs" .Release.Name -}}
+{{- $existing := lookup "v1" "ConfigMap" .Release.Namespace $name | default dict -}}
+{{- $metadata := get $existing "metadata" | default dict -}}
+{{- $annotations := get $metadata "annotations" | default dict -}}
+{{- $consoleManaged := eq (get $annotations "wandb.ai/console-managed") "true" -}}
+{{- $data := dict -}}
+{{- if $consoleManaged -}}
+  {{- $data = get $existing "data" | default dict -}}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ .Release.Name }}-ca-certs
+  name: {{ $name }}
+  annotations:
+    "helm.sh/resource-policy": "keep"
+{{- if $consoleManaged }}
+    "wandb.ai/console-managed": "true"
+{{- end }}
   labels:
     {{- include "wandb.labels" . | nindent 4 }}
+{{- if $consoleManaged }}
 data:
-{{- range $index, $pem := .Values.global.customCACerts }}
+  {{- $data | toYaml | nindent 2 }}
+{{- else }}
+data:
+  {{- range $index, $pem := .Values.global.customCACerts }}
   customCA{{$index}}.crt: |-
-  {{- range splitList "\n" $pem }}
+    {{- range splitList "\n" $pem }}
     {{ . }}
+    {{- end }}
   {{- end }}
 {{- end }}

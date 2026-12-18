@@ -13,6 +13,25 @@ release:
   namespace: wandb-system
 
 tests:
+  - it: renders a typed HTTP limit on existing images without changing the worker count
+    template: charts/mcp-server/templates/deployment.yaml
+    set:
+      mcp-server.install: true
+      mcp-server.image.tag: "0.4.3"
+      mcp-server.uvicorn.limitConcurrency: 1000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_LIMIT_CONCURRENCY, value: "1000"}
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_WORKERS}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: MCP_WORKLOAD_PROFILE, value: dedicated}
+
   - it: disables pod token mounting and separates liveness from readiness
     template: charts/mcp-server/templates/deployment.yaml
     set:
@@ -201,6 +220,10 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: MCP_TOOL_TIMEOUT_SECONDS}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_LIMIT_CONCURRENCY}
           any: true
       - notContains:
           path: spec.template.spec.containers[0].env

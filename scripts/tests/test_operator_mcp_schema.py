@@ -60,6 +60,15 @@ class OperatorMcpSchemaTest(unittest.TestCase):
             ["auto", "disabled"],
         )
 
+    def test_only_the_http_threshold_is_configurable(self) -> None:
+        uvicorn = self.mcp["uvicorn"]
+        self.assertFalse(uvicorn["additionalProperties"])
+        self.assertEqual(set(uvicorn["properties"]), {"limitConcurrency"})
+        limit = uvicorn["properties"]["limitConcurrency"]
+        self.assertEqual(limit["type"], "integer")
+        self.assertEqual((limit["minimum"], limit["maximum"]), (2, 1000))
+        self.assertNotIn("default", limit)
+
     def test_replica_count_is_the_integer_one(self) -> None:
         self.assertEqual(self.mcp["replicaCount"], {"type": "integer", "const": 1})
 

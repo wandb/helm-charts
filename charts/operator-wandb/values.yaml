@@ -137,6 +137,17 @@ global:
     namespace: default
 
   mysql:
+    agentLens:
+      # Shared by all Lens services; provision this logical database before enabling Lens.
+      database: agent_lens
+      # To use a separate MySQL connection for all Lens services, set
+      # connectionSecret to the name of an existing Secret.
+      # The Secret replaces Gorilla's connection settings. Provision the
+      # database named in the Secret instead of the database above.
+      # The Secret must contain host, port, user, password and database.
+      # Lens uses user and password as supplied; do not URL-encode them.
+      # Optional keys tlsMode and caCertPath select TLS/trust for that connection.
+      connectionSecret: ""
     # Enable short-lived AWS RDS IAM tokens instead of password authentication.
     rdsIamAuth: false
     # Required when rdsIamAuth is true.
@@ -582,6 +593,8 @@ global:
 
   # If specified, the application will use this bucket for all storage operations, and will not be overridable by the user.
   bucket:
+    # Set false to ignore Console's bucket-settings snapshot.
+    consoleSettingsEnabled: true
     # Azure only. Unset preserves key auth or an existing legacy bucket identity.
     # Set to workloadIdentity to use global.azureStorageIdentity.
     azureAuthMethod: null
@@ -831,6 +844,7 @@ api:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-api-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
     "{{ .Release.Name }}-gorilla-session-key": "secretRef"
   envTpls:
     - '{{ include "wandb.smtpEnvs" . }}'
@@ -1047,6 +1061,7 @@ app:
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-api-configmap": "configMapRef"
     "{{ .Release.Name }}-glue-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
     "{{ .Release.Name }}-gorilla-session-key": "secretRef"
     "{{ .Release.Name }}-frontend-configmap": "configMapRef"
     "{{ .Release.Name }}-app-configmap": "configMapRef"
@@ -1377,6 +1392,7 @@ executor:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-executor-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
@@ -1511,6 +1527,7 @@ filemeta:
     "{{ .Release.Name }}-redis-configmap": "configMapRef"
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
@@ -1685,6 +1702,7 @@ filestream:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-filestream-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
@@ -1805,6 +1823,7 @@ flat-run-fields-updater:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-flat-run-fields-updater-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
@@ -2111,6 +2130,7 @@ history-updater:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-history-updater-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
@@ -2403,6 +2423,7 @@ run-store-accelerator-run-updater:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-run-store-accelerator-run-updater-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucketEnvs" . }}'
@@ -2715,6 +2736,7 @@ history-reader:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-history-reader-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envFromTpls:
     - '{{ include "wandb.bucket.envFrom" . }}'
   podAnnotationsTpls:
@@ -2959,6 +2981,7 @@ glue:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-glue-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
@@ -3169,6 +3192,7 @@ metric-observer:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-flat-run-fields-updater-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
@@ -3329,6 +3353,7 @@ parquet:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-parquet-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.smtpEnvs" . }}'
     - '{{ include "wandb.downwardEnvs" . }}'
@@ -3391,6 +3416,7 @@ parquet:
             GORILLA_GLUE_EXECUTE_TASK_NAME: "EXPORTHISTORYTOPARQUET"
           envFrom:
             "{{ .Release.Name }}-glue-configmap": "configMapRef"
+            '{{ include "wandb.security.configMapName" . }}': "configMapRef"
           resources:
             requests:
               cpu: 1
@@ -3521,6 +3547,7 @@ parquet-metadata-cache:
     "{{ .Release.Name }}-global-configmap": "configMapRef"
     "{{ .Release.Name }}-global-secret": "secretRef"
     "{{ .Release.Name }}-parquet-metadata-cache-configmap": "configMapRef"
+    '{{ include "wandb.security.configMapName" . }}': "configMapRef"
   envTpls:
     - '{{ include "wandb.downwardEnvs" . }}'
     - '{{ include "wandb.bucket.cwIdentity" . }}'
@@ -3896,6 +3923,238 @@ weave:
           maxReplicas: 6
           minReplicas: 2
 
+# Enable Lens as a group; individual services may opt out with install: false.
+agent-lens:
+  install: false
+
+agent-pulse:
+  # Omit install to follow agent-lens.install; only false is a supported override.
+  # Supply the approved service release. Pulse is released separately from Gorilla.
+  image:
+    repository: wandb/agent-pulse
+    tag: ""
+    digest: ""
+  globalOptOut:
+    env: true
+  replicaCount: 1
+  autoscaling:
+    horizontal:
+      enabled: false
+    vertical:
+      enabled: false
+    keda:
+      enabled: false
+  serviceAccount:
+    create: true
+    automount: false
+  automountServiceAccountToken: false
+  role:
+    create: false
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  # MySQL is configured once through global.mysql.agentLens.
+  routing:
+    apiBaseUrl: ""
+    traceBaseUrl: ""
+    cookieName: wandb
+  envFrom: {}
+  env:
+    # Older images default to development without APP_ENV; retain for #1449 image rollbacks.
+    APP_ENV: production
+    PORT: "4000"
+    POOL_SIZE: "5"
+  envTpls:
+    - '{{ include "wandb.agentPulseEnvs" . }}'
+  containers:
+    agent-pulse:
+      command: [/usr/local/bin/wandb-entrypoint]
+      args: [/app/bin/agent-pulse-server]
+      ports:
+        - name: http
+          containerPort: 4000
+          protocol: TCP
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      startupProbe:
+        httpGet:
+          path: /health
+          port: http
+        failureThreshold: 30
+        periodSeconds: 2
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: http
+        periodSeconds: 5
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: http
+        periodSeconds: 10
+      volumeMounts:
+        - name: temp-dir
+          mountPath: /tmp
+  volumes:
+    - name: temp-dir
+      emptyDir: {}
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  service:
+    enabled: true
+    internal: true
+    type: ClusterIP
+    ports:
+      - name: http
+        port: 4000
+        targetPort: 4000
+        protocol: TCP
+
+# Same Agent Lens image as Pulse, running the Go tag consumer rather than the API.
+agent-pulse-tag-scoring-worker:
+  # Let Kubernetes default unresolved null requests from limits or admission policy.
+  # Other services retain the shared chart's legacy resource rendering.
+  omitNullResourceQuantities: true
+  # Omit install to follow agent-lens.install; only false is a supported override.
+  image:
+    repository: wandb/agent-pulse
+    tag: ""
+    digest: ""
+  globalOptOut:
+    env: true
+  replicaCount: 1
+  autoscaling:
+    horizontal: {}
+    vertical:
+      enabled: false
+    keda:
+      enabled: false
+  serviceAccount:
+    create: true
+    automount: false
+  automountServiceAccountToken: false
+  role:
+    create: false
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  # MySQL is configured once through global.mysql.agentLens.
+  # CoreWeave Serverless uses an MT-SaaS W&B/Forge key, not the MI Gorilla key.
+  # Supply the four settings through env as shown below. Keep credentials in an
+  # existing Secret; its billing project must be an MT-SaaS entity/project the key can access.
+  # The endpoint must be explicit (literal or required Secret reference), not only in envFrom.
+  # Set it in this service-level env; container-level endpoint overrides are rejected.
+  # BYO inference wiring is separate. Example:
+  # env:
+  #   SERVERLESS_INFERENCE_BASE_URL: https://api.inference.wandb.ai
+  #   SERVERLESS_INFERENCE_MODEL: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B
+  #   SERVERLESS_INFERENCE_WANDB_API_KEY:
+  #     valueFrom:
+  #       secretKeyRef:
+  #         name: agent-lens-inference
+  #         key: api-key
+  #   SERVERLESS_INFERENCE_BILLING_PROJECT:
+  #     valueFrom:
+  #       secretKeyRef:
+  #         name: agent-lens-inference
+  #         key: billing-project
+  env: {}
+  envFrom: {}
+  envTpls:
+    - '{{ include "wandb.agentPulseTagScoringWorkerEnvs" . }}'
+  kafka:
+    # Trace publishes to this fixed topic; broker settings come from the shared Kafka ConfigMap.
+    consumerGroupID: agent-pulse-tag-scoring-worker
+    autoOffsetReset: latest
+  maxConcurrentInferenceRequests: 16
+  terminationGracePeriodSeconds: 30
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  containers:
+    tag-scoring-worker:
+      command: [/usr/local/bin/wandb-entrypoint]
+      args: [/app/bin/tag-scoring-worker]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: temp-dir
+          mountPath: /tmp
+  volumes:
+    - name: temp-dir
+      emptyDir: {}
+  # Follow the installation t-shirt size unless overridden for this worker.
+  size: ""
+  sizing:
+    default:
+      # Initial Go-worker resources; qualify capacity in Dedicated QA.
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: "1"
+          memory: 1Gi
+    # Keep the worker's 256Mi request; wandb-base sets 128Mi for testing.
+    testing:
+      resources:
+        requests:
+          memory: 256Mi
+    small:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 1
+          maxReplicas: 4
+    medium:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 1
+          maxReplicas: 6
+    large:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 2
+          maxReplicas: 10
+    xlarge:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 2
+          maxReplicas: 15
+    xxlarge:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 2
+          maxReplicas: 20
+  # The worker exposes no HTTP listener. Do not use Pulse API probes or a Service.
+  service:
+    enabled: false
+
 ## MCP Server -- Model Context Protocol server for AI agent access to W&B data.
 ## The server-owned profile contract is the only supported way to select tools,
 ## access, workload limits, admission, and deadlines. The chart resolves `auto`
@@ -3976,6 +4235,9 @@ mcp-server:
   ## availability with maxSurge=1, temporarily allowing two process-local
   ## admission budgets. Workload policy belongs to the dedicated server profile.
   replicaCount: 1
+  ## Optional integer limitConcurrency (2–1000). Idle keep-alive connections
+  ## count toward the limit. Omit it to inherit the image's HTTP threshold.
+  uvicorn: {}
   autoscaling:
     horizontal:
       enabled: false
@@ -4637,6 +4899,7 @@ weave-trace-alert-worker:
 
 nginx:
   install: false
+  upstreamKeepalive: false
   additionalServices: {}
   #    keycloak:
   #      host: http://keycloak:8080/keycloak

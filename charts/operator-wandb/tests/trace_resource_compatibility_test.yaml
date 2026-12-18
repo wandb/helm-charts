@@ -1,0 +1,40 @@
+suite: Existing Trace resource inheritance with Lens disabled
+templates:
+  - charts/weave-trace/templates/deployment.yaml
+  - charts/weave-trace/templates/hpa.yaml
+set:
+  agent-lens.install: false
+  global.size: large
+  weave-trace.install: true
+  weave-trace.resources: null
+tests:
+  - it: retains large Trace requests when the service resource map is null
+    template: charts/weave-trace/templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests
+          value:
+            cpu: '1'
+            memory: 6Gi
+  - it: keeps the utilization HPA paired with inherited requests
+    template: charts/weave-trace/templates/hpa.yaml
+    asserts:
+      - equal:
+          path: spec.metrics[0].resource.name
+          value: cpu
+      - equal:
+          path: spec.metrics[0].resource.target.type
+          value: Utilization
+      - equal:
+          path: spec.metrics[1].resource.name
+          value: memory
+  - it: retains large Trace requests when the container resource map is null
+    template: charts/weave-trace/templates/deployment.yaml
+    set:
+      weave-trace.containers.weave-trace.resources: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests
+          value:
+            cpu: '1'
+            memory: 6Gi
