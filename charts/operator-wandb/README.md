@@ -360,7 +360,7 @@ mcp-server:
   observability:
     provider: none # none | datadog-agent | otel
     privacy: standard # off | standard | strict
-    datadog: # bounded labels for datadog-agent; empty = chart defaults
+    datadog: # empty fields inherit legacy labels, then chart defaults
       service: ""
       env: ""
       deploymentType: ""
@@ -398,13 +398,13 @@ Keep `tools.extensions` empty. ARIA, Agent Lens and raw GraphQL remain
 unavailable on Dedicated. The chart rejects their endpoints in generic
 environment settings.
 
-Datadog labels are typed under `observability.datadog` (`service`, `env`,
-`deploymentType`). The older `datadog.enabled/mode/env/service/deploymentType`
-and `privacy.logLevel` fields remain only as a narrow, validated compatibility
-bridge for the current Managed Spec fragment and will be removed once it moves
-to the typed keys; a typed value and a differing legacy value are rejected. The
-bridge cannot enable direct forwarding, inject credentials, or override a
-conflicting non-default typed provider.
+Set Datadog labels under `observability.datadog`. For each empty field, the chart
+uses the matching legacy `datadog.*` value. When both are empty, `service`
+defaults to `wandb-mcp-server-onprem`, `env` to `production`, and `deploymentType`
+to `self-managed`. Conflicting typed and legacy values fail validation.
+The legacy labels, `datadog.enabled`, `datadog.mode`, and `privacy.logLevel`
+remain available for Managed Spec compatibility. They cannot enable direct
+forwarding, inject credentials, or override a conflicting non-default provider.
 
 The server-owned `dedicated` workload profile controls limits, admission,
 deadlines, sessions, and worker policy. Low-level environment overrides and
