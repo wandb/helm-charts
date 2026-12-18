@@ -13,6 +13,72 @@ release:
   namespace: wandb-system
 
 tests:
+  - it: opts in to read-only Weave Agents with bundled traces and a separate HTTP threshold
+    template: charts/mcp-server/templates/deployment.yaml
+    set:
+      global.host: https://customer.wandb.io/
+      global.weave-trace.enabled: true
+      mcp-server.install: true
+      mcp-server.image.tag: "0.4.7"
+      mcp-server.tools.profile: models-weave-agents
+      mcp-server.accessMode: read-only
+      mcp-server.uvicorn.limitConcurrency: 1000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WANDB_MCP_TOOL_PROFILE, value: models-weave-agents}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WANDB_MCP_TOOL_EXTENSIONS, value: ""}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WANDB_MCP_ACCESS_MODE, value: read-only}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WF_TRACE_SERVER_URL, value: https://customer.wandb.io/traces}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_LIMIT_CONCURRENCY, value: "1000"}
+
+  - it: uses an explicit trace URL with a pinned Weave Agents image digest
+    template: charts/mcp-server/templates/deployment.yaml
+    set:
+      global.weave-trace.enabled: true
+      mcp-server.install: true
+      mcp-server.image.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      mcp-server.image.tag: "0.4.6"
+      mcp-server.tools.profile: models-weave-agents
+      mcp-server.traceBackend.url: https://trace.example.com/traces
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WF_TRACE_SERVER_URL, value: https://trace.example.com/traces}
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WANDB_MCP_ACCESS_MODE, value: read-write}
+
+  - it: renders a typed HTTP limit on existing images without changing the worker count
+    template: charts/mcp-server/templates/deployment.yaml
+    set:
+      mcp-server.install: true
+      mcp-server.image.tag: "0.4.3"
+      mcp-server.uvicorn.limitConcurrency: 1000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_LIMIT_CONCURRENCY, value: "1000"}
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_WORKERS}
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: MCP_WORKLOAD_PROFILE, value: dedicated}
+
   - it: disables pod token mounting and separates liveness from readiness
     template: charts/mcp-server/templates/deployment.yaml
     set:
@@ -204,6 +270,10 @@ tests:
           any: true
       - notContains:
           path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_LIMIT_CONCURRENCY}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
           content: {name: UVICORN_WORKERS}
           any: true
       - notContains:
@@ -295,6 +365,38 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: WF_TRACE_SERVER_URL}
+          any: true
+
+  - it: renders typed Datadog labels into DD_SERVICE and DD_ENV
+    template: charts/mcp-server/templates/deployment.yaml
+    set:
+      mcp-server.install: true
+      mcp-server.observability.provider: datadog-agent
+      mcp-server.observability.datadog.service: wandb-mcp-server-dedicated
+      mcp-server.observability.datadog.env: staging
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_SERVICE, value: wandb-mcp-server-dedicated}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DD_ENV, value: staging}
+
+  - it: emits an empty canonical extension set and no extension endpoints by default
+    template: charts/mcp-server/templates/deployment.yaml
+    set:
+      mcp-server.install: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WANDB_MCP_TOOL_EXTENSIONS, value: ""}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WB_AGENT_BASE_URL}
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AGENT_LENS_BASE_URL}
           any: true
 
   - it: emits read-only as a monotonic access selector
