@@ -920,85 +920,22 @@ setting after those images are no longer rollback targets.
 
 ## Agent Pulse tag scoring worker on Dedicated
 
-`agent-pulse-tag-scoring-worker` follows the same `agent-lens.install` master
-switch as Pulse. Omit its `install` key to inherit the master switch, or set
-`agent-pulse-tag-scoring-worker.install: false` to exclude it. An existing Lens
-enrollment will include this new workload when it adopts this chart version;
-set the opt-out before upgrading if its prerequisites are not ready.
+`agent-pulse-tag-scoring-worker` follows `agent-lens.install`. Set
+`agent-pulse-tag-scoring-worker.install: false` to exclude it.
 
-The worker uses the same `wandb/agent-pulse` image as the API, with
-`/usr/local/bin/wandb-entrypoint /app/bin/tag-scoring-worker`. Set its own approved
-`image.tag` or `image.digest` explicitly. MySQL uses the same
-`global.mysql.agentLens` configuration as Pulse. The two image pins
-must select compatible application releases. Mounted customer CAs, a writable
-`/tmp`, non-root execution, and the existing Secret reloader pattern are retained.
-There is no HTTP listener, Service, ingress or HTTP probe. Schema preparation is
-unchanged and remains an application-team prerequisite.
+Use an approved `wandb/agent-pulse` image tag or digest. The worker shares Pulse's
+`global.mysql.agentLens` configuration and Trace's ClickHouse connection. It
+requires an installed `weave-trace` producer and the `weave.score_agent_spans`
+Kafka topic. Trace enables scoring events when this worker is installed.
 
-The worker reads Lens MySQL tag definitions, reads turn context from Trace
-ClickHouse and writes matching tag assignments to `conversation_tag_assignments`.
-Use the existing Trace ClickHouse cluster and Lens logical MySQL database.
-The chart supplies the full `WF_CLICKHOUSE_*` connection from the same helper as
-Trace and Pulse, including the existing credential references. Select an image
-containing the Trace-compatible connection loader before adopting this chart.
+The worker reuses the existing Kafka ConfigMap and password Secret. Configure
+`global.kafka.brokerHost` for an external broker, or use bundled Kafka/Bufstream.
+A nonempty `KAFKA_CLIENT_USER` enables SASL/PLAIN and requires a password; leave
+the username empty for unauthenticated Bufstream. Kafka TLS and SCRAM are not
+supported. Producer and consumer must use the same broker/topic and compatible
+credentials. Use an isolated broker/topic boundary for each installation.
 
-An installed `weave-trace` producer and Kafka/Bufstream connectivity are required.
-The worker reads `KAFKA_BROKER_HOST` and `KAFKA_BROKER_PORT` from the existing
-`<release>-kafka-configmap`, so it uses the same broker as Trace. Configure
-`global.kafka.brokerHost` for an existing broker, or install the bundled Kafka or
-Bufstream chart. The fixed producer topic is `weave.score_agent_spans`.
-Provision/verify that topic before enabling. The worker-specific consumer group
-is `agent-pulse-tag-scoring-worker` and offset reset defaults to `latest`;
-`kafka.consumerGroupID` and `kafka.autoOffsetReset` are configurable. First
-consumption with no saved offsets starts at the end; it is not a backfill.
-Select an image containing the Go worker's [optional SASL/PLAIN support](https://github.com/wandb/agent-lens/pull/1505)
-before using an authenticated broker. The worker reads its `KAFKA_CLIENT_USER`
-from the existing Kafka ConfigMap key `KAFKA_CLIENT_USER`, and its
-`KAFKA_CLIENT_PASSWORD` from the existing Kafka password Secret (`global.kafka.passwordSecret` selects a custom name/key).
-A nonempty username enables SASL and requires a password; without a username,
-a password is unused and the existing unauthenticated Bufstream path is retained.
-A shared broker carrying multiple installations' fixed scoring topic is not a
-supported tenant-isolation setup: using a different consumer group alone does
-not isolate customer data. Provision a broker/topic boundary per installation;
-the default group is intended for that isolated-broker topology.
-
-The worker reuses the generic Kafka ConfigMap and password Secret; it creates no
-Lens-specific Kafka configuration objects or keys. Bundled Kafka inherits the
-shared username. For a plaintext Kafka listener with a nonempty shared username,
-set `agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER: ""` explicitly to disable
-SASL for this worker. Unauthenticated Bufstream already has an empty shared username.
-Like the Trace worker, this application supports plaintext connections with optional
-SASL/PLAIN credentials; it does not expose Kafka TLS or SCRAM configuration.
-For multi-user Kafka, do not pass the broker Secret's comma-separated
-`client-passwords` list as one password. Supply a single-user password key through
-the shared application Secret or `env.KAFKA_CLIENT_PASSWORD`. Existing consumers
-keep their original shared credential behavior.
-For an external SASL broker, supply the worker's username through
-`agent-pulse-tag-scoring-worker.env.KAFKA_CLIENT_USER` and an appropriate password
-Secret reference through `env.KAFKA_CLIENT_PASSWORD` or the shared password Secret.
-Do not put password values in Helm values. Configure matching credentials on the
-Trace producer and any other consumers when using SASL. Existing worker env
-overrides remain available for custom listener configuration. Producer and worker
-must reach the same logical broker/topic; changing the worker alone does not
-redirect Trace. Without a shared or bundled broker, configure Trace's explicit
-KAFKA_BROKER_HOST too, including matching port/auth settings. Different listener
-addresses are allowed only when they route to that same logical broker. As with
-Trace, the chart passes broker and credential settings through without inspecting
-listener protocols or password contents. Verify connectivity and authentication
-before enablement; application connection errors surface at runtime.
-
-Trace's `WEAVE_ENABLE_AGENT_SCORING` is true when this Go worker is installed or
-the existing Python agent-scoring worker is installed. Opting out of Go Tags does
-not disable the Python worker's events. No separate Python worker is required for
-Go tagging. This switches production on at rollout; it does not coordinate
-consumer readiness, so verify topic availability and initial offset behavior in QA.
-
-For CoreWeave Serverless, configure all four inference settings through the worker's
-existing `env` contract. The API key must belong to an MT-SaaS W&B/Forge identity
-with inference access and permission to use the specified MT-SaaS `entity/project`;
-the Dedicated installation's Gorilla key is not a substitute. Provision that identity,
-project, billing/access and Secret separately before enablement. The chart consumes
-an existing Secret and does not create or rotate inference keys.
+Configure inference through the worker's `env` settings:
 
 ```yaml
 agent-pulse-tag-scoring-worker:
@@ -1017,46 +954,22 @@ agent-pulse-tag-scoring-worker:
           key: billing-project
 ```
 
-Use a customer-specific key. The billing project selected for Dedicated may be
-shared across Dedicated installations; confirm its access and quota before enablement. The worker sends the key as an
-`Authorization: Bearer` header and the project as `OpenAI-Project`. No Secret values
-are read by Helm. The endpoint can also use a required `valueFrom.secretKeyRef`.
-The chart rejects a missing/blank endpoint or an optional endpoint reference to
-prevent the application's QA-host fallback. An endpoint supplied only through
-`envFrom` is rejected; other settings may still use `envFrom`. Kubernetes requires
-the referenced Secret keys before starting the container; the application validates
-the resolved credentials and project at startup. Verify access, billing and model
-availability before enabling a customer. BYO inference integration is separate.
+The endpoint must be an explicit literal or required Secret reference in `env`;
+`envFrom` alone cannot supply it. CoreWeave Serverless credentials must belong to
+an MT-SaaS W&B/Forge identity with access to the selected model and project.
+Use a customer-specific key; provision and rotate the referenced credentials
+separately. BYO inference requires compatible application configuration.
 
-The worker follows the installation's `global.size`, with a service-level `size`
-override, using the same HPA pattern and replica ranges as `weave-trace-worker`:
-small 1–4, medium 1–6, large 2–10, xlarge 2–15 and xxlarge 2–20. CPU and memory
-utilization targets inherit the shared chart's 80% defaults. Explicit
-`autoscaling.horizontal` settings override the selected profile; set `enabled: false`
-and `replicaCount` for manual scaling. HPA is disabled in the no-size/testing fallback.
+Resources and HPA follow `global.size`, with a service-level `size` override.
+Replica ranges match `weave-trace-worker`: small 1–4, medium 1–6, large 2–10,
+xlarge 2–15 and xxlarge 2–20. Override `resources` and
+`autoscaling.horizontal` as needed; HPA is disabled for no-size/testing profiles.
+Verify topic partitions and inference quotas before increasing replicas.
+`kafka.consumerGroupID` and `kafka.autoOffsetReset` are configurable; the default
+`latest` offset starts new consumers at the end rather than backfilling.
 
-Worker resource requests (100m CPU, 256Mi memory) and limits (1 CPU, 1Gi memory)
-are inherited through `sizing.default.resources`. Selected profiles override defaults;
-explicit `resources` and container resources take precedence over the profile.
-Null or empty resource overrides retain inherited defaults, as for other services.
-Utilization-based HPA needs a request entry on every admitted container and a
-positive Pod total for each enabled metric. Zero-request sidecars are supported.
-An omitted request can inherit its limit or a namespace `LimitRange` default.
-Missing manifest requests produce an advisory; provide admission defaults or disable
-HPA for manual scaling. Known all-zero totals are rejected.
-These are initial Go-worker values, not measured MI capacity.
-With `maxConcurrentInferenceRequests: 16`, replicas multiply that per-process
-inference budget. Verify inference quotas before selecting replica bounds.
-
-The Trace producer keys `weave.score_agent_spans` messages by conversation ID,
-falling back to trace ID, and does not pin them to one partition. Provision and
-verify enough topic partitions for the intended active consumer count; extra pods
-cannot add partition parallelism, and one hot conversation remains on one partition.
-This chart does not create or resize the topic. The consumer group rebalances as
-pods join/leave. The 30-second termination grace follows SaaS; validate draining
-and replay with representative inference latency during Dedicated QA.
-This PR does not add sampling, change judging/retry behavior, alter migrations,
-or enable QA/customers.
+Prepare the Lens schema before enablement. The worker has no HTTP Service or
+probe. It uses the shared CA mounts, non-root runtime and Secret reloader.
 
 ## Insights extraction worker
 
@@ -1075,25 +988,13 @@ and a supported `SERVERLESS_INFERENCE_MODEL`. Dedicated managed inference reuses
 the tenant Secret. BYO configuration is separately owned and requires compatible
 images; a disabled URL alone does not supply BYO support.
 
-Use `http://agent-lens-insights-embedding:8080/v1` and the served model ID for
-the separately provisioned private TEI server. Do not set `OPENAI_API_KEY`: a
-missing embedding connection must not fall back to a hosted provider. The same
-endpoint/model is needed regardless of the chat provider. Pin model weights
-in the embedding deployment before storing vectors.
+Provision the embedding server separately and configure its endpoint and served
+model ID, regardless of the chat provider. For the managed TEI deployment, use
+`http://agent-lens-insights-embedding.<namespace>.svc.cluster.local:8080/v1`.
 
-Distillation is off and the judge trace destination is explicitly empty: the
-MT-SaaS billing project need not exist in the local Gorilla. Set
-`WEAVE_INSIGHTS_TRACE_PROJECT` only to a project in this installation if tracing
-is required. Saved project guidelines are optional: set `WEAVE_INSIGHTS_LENS_URL`
-and a required Secret reference in `WEAVE_INSIGHTS_LENS_SECRET` together, after
-provisioning the matching Pulse internal-service secret. Default empty URL skips
-these reads. No new migration job is added. Verify existing schema preparation,
-Redis budgets, Kafka partitions, inference capacity and upgrade/rollback in
-Dedicated QA before enrollment.
-
-The application fixes the Kafka consumer group to `weave-insights-worker`.
-A broker shared across installations needs an application-level group-isolation
-solution before enabling this worker there; Dedicated uses its own broker.
+Saved project guidelines are optional. Configure `WEAVE_INSIGHTS_LENS_URL` and
+`WEAVE_INSIGHTS_LENS_SECRET` together to use Pulse's internal API. Prepare the
+Insights schemas and verify upstream connectivity before enablement.
 
 For authenticated Kafka, configure `weave-insights-worker.env.KAFKA_CLIENT_USER`
 and `KAFKA_CLIENT_PASSWORD` using the existing broker ConfigMap/Secret references,
