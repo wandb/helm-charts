@@ -377,6 +377,11 @@ Resolves:
   value: "dedicated"
 - name: MCP_CAPACITY_CLASS
   value: {{ include "wandb.resolveMcpCapacityClass" . | trim | quote }}
+  {{- $uvicorn := index .Values "uvicorn" | default dict -}}
+  {{- if hasKey $uvicorn "limitConcurrency" }}
+- name: UVICORN_LIMIT_CONCURRENCY
+  value: {{ index $uvicorn "limitConcurrency" | int | quote }}
+  {{- end }}
 - name: MCP_TRANSPORT
   value: "http"
 - name: MCP_AUTH_DISABLED
