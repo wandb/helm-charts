@@ -12,7 +12,8 @@ SOURCES = [f"# Source: operator-wandb/charts/{service}/" for service in ("agent-
 
 
 def render(*settings: str, values_file: Path | None = None) -> subprocess.CompletedProcess[str]:
-    command = ["helm", "template", "customer-a", str(CHART), "--namespace", "default"]
+    command = ["helm", "template", "customer-a", str(CHART), "--namespace", "default",
+               "--set", "weave-insights-worker.install=false"]
     if values_file is not None:
         command.extend(["--values", str(values_file)])
     for setting in settings:
@@ -366,3 +367,72 @@ assert not re.search(r"^\s+(?:cpu|memory): null$", worker_deployment, re.MULTILI
 assert "cpu: 100m" in worker_deployment, worker_deployment
 assert "memory: 256Mi" in worker_deployment, worker_deployment
 print("Lens omits unresolved null limits while preserving inherited requests")
+
+
+# Exercise the new Insights alias with real Helm condition resolution. Legacy
+# Pulse/tag tests above explicitly isolate their service contract.
+insights_source = "# Source: operator-wandb/charts/weave-insights-worker/"
+insights_env = "weave-insights-worker.env."
+insights_settings = (
+    "agent-lens.install=true",
+    "agent-pulse.install=false",
+    "agent-pulse-tag-scoring-worker.install=false",
+    "weave-trace.install=true",
+    "weave-insights-worker.image.tag=test-release",
+)
+insights_connection = (
+    insights_env + "SERVERLESS_INFERENCE_BASE_URL=https://inference.example/v1",
+    insights_env + "EMBEDDING_BASE_URL=http://embedding.example/v1",
+    insights_env + "EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B",
+)
+
+
+def render_insights(*settings):
+    command = ["helm", "template", "customer-a", str(CHART)]
+    for setting in (*insights_settings, *settings):
+        command.extend(["--set", setting])
+    return subprocess.run(command, text=True, capture_output=True)
+
+
+result = render_insights(*insights_connection)
+assert result.returncode == 0, result.stderr
+assert insights_source + "templates/deployment.yaml" in result.stdout
+assert insights_source + "templates/hpa.yaml" in result.stdout
+assert insights_source + "templates/service.yaml" not in result.stdout
+assert insights_source + "templates/serviceaccount.yaml" not in result.stdout  # Trace identity
+assert 'WEAVE_ENABLE_AGENT_INSIGHTS: "true"' in result.stdout
+for off in ("agent-lens.install=false", "weave-insights-worker.install=false"):
+    result = render_insights(*insights_connection, off)
+    assert result.returncode == 0, result.stderr
+    assert insights_source not in result.stdout
+    assert 'WEAVE_ENABLE_AGENT_INSIGHTS:' not in result.stdout
+for master in ("true", "false"):
+    result = render_insights(*insights_connection, "agent-lens.install=" + master,
+                             "weave-insights-worker.install=true")
+    assert result.returncode != 0 and "must be false" in result.stderr, result.stderr
+
+# Omit each required input separately, including the model-only and URL-only
+# embedding states. No envFrom secret can substitute for an explicit endpoint.
+for index, key in enumerate(("SERVERLESS_INFERENCE_BASE_URL", "EMBEDDING_BASE_URL", "EMBEDDING_MODEL")):
+    remaining = tuple(value for i, value in enumerate(insights_connection) if i != index)
+    for replacements in ((), (insights_env + key + "=",), (insights_env + key + "=   ",),
+                         (insights_env + key + "=true",),
+                         (insights_env + key + ".valueFrom.secretKeyRef.name=endpoint",),
+                         (insights_env + key + ".valueFrom.secretKeyRef.name=endpoint",
+                          insights_env + key + ".valueFrom.secretKeyRef.key=url",
+                          insights_env + key + ".valueFrom.secretKeyRef.optional=true")):
+        result = render_insights(*remaining, *replacements)
+        assert result.returncode != 0 and key in result.stderr, (key, result.stderr)
+    result = render_insights(*remaining,
+        insights_env + key + ".valueFrom.secretKeyRef.name=endpoint",
+        insights_env + key + ".valueFrom.secretKeyRef.key=value")
+    assert result.returncode == 0, result.stderr
+    result = render_insights(*insights_connection,
+        "weave-insights-worker.containers.weave-insights-worker.env." + key + "=https://override.example")
+    assert result.returncode != 0 and "env only" in result.stderr, result.stderr
+
+result = render_insights(*insights_connection, "weave-trace.install=false")
+assert result.returncode != 0 and "requires weave-trace.install" in result.stderr, result.stderr
+result = render_insights(*insights_connection, "weave-insights-worker.image.tag=")
+assert result.returncode != 0 and "image.tag" in result.stderr, result.stderr
+print("Insights installation, opt-out, producer gate and partial connection validation passed")
