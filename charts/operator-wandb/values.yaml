@@ -4155,6 +4155,104 @@ agent-pulse-tag-scoring-worker:
   service:
     enabled: false
 
+# Python Insights consumer; uses the same release and identity as Trace.
+weave-insights-worker:
+  # Omit install to follow agent-lens.install; only false is supported.
+  image:
+    repository: wandb/weave-trace
+    tag: ""
+    digest: ""
+  omitNullResourceQuantities: true
+  globalOptOut:
+    env: true
+  serviceAccount:
+    useWeaveTraceIdentity: true
+  podLabels:
+    azure.workload.identity/use: '{{ include `wandb.weaveTraceUsesAzureWorkloadIdentity` . }}'
+  azureStorageUseSharedServiceAccount: '{{ include `wandb.weaveTraceUsesAzureWorkloadIdentity` . }}'
+  envFrom:
+    "{{ .Release.Name }}-global-secret": secretRef
+    "{{ .Release.Name }}-weave-trace-configmap": configMapRef
+    "{{ .Release.Name }}-redis-configmap": configMapRef
+  # Set explicit chat and embedding endpoints in env (literal or required Secret refs).
+  # SERVERLESS_INFERENCE_* configures chat; EMBEDDING_* configures the private model.
+  # Do not supply OPENAI_API_KEY for Dedicated: there must be no hosted fallback.
+  env:
+    # Optional saved guidelines require WEAVE_INSIGHTS_LENS_SECRET when enabled.
+    WEAVE_INSIGHTS_LENS_URL: ""
+    WANDB_INTERNAL_SERVICE_TOKEN:
+      valueFrom:
+        secretKeyRef:
+          name: weave-worker-auth
+          key: key
+  envTpls:
+    - '{{ include "wandb.weaveInsightsWorkerEnvs" . }}'
+    - '{{ include "wandb.sslCertEnvs" . }}'
+  terminationGracePeriodSeconds: 30
+  containers:
+    weave-insights-worker:
+      args: [python, -m, src.workers.insights_worker]
+      volumeMounts:
+        - name: temp-dir
+          mountPath: /tmp/
+        - name: weave-trace-internal-jwt
+          mountPath: /tmp/weave-trace/internal-jwt
+  volumes:
+    - name: temp-dir
+      emptyDir: {}
+    - name: weave-trace-internal-jwt
+      projected:
+        sources:
+          - serviceAccountToken:
+              audience: internal-service
+              path: token
+              expirationSeconds: 600
+  service:
+    enabled: false
+  size: ""
+  sizing:
+    default:
+      resources:
+        requests:
+          cpu: "1"
+          memory: 4Gi
+        limits:
+          memory: 8Gi
+    testing:
+      resources:
+        requests:
+          memory: 4Gi
+    small:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 1
+          maxReplicas: 4
+    medium:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 1
+          maxReplicas: 6
+    large:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 2
+          maxReplicas: 10
+    xlarge:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 2
+          maxReplicas: 15
+    xxlarge:
+      autoscaling:
+        horizontal:
+          enabled: true
+          minReplicas: 2
+          maxReplicas: 20
+
 ## MCP Server -- Model Context Protocol server for AI agent access to W&B data.
 ## The server-owned profile contract is the only supported way to select tools,
 ## access, workload limits, admission, and deadlines. The chart resolves `auto`
