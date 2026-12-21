@@ -400,11 +400,12 @@ assert insights_source + "templates/deployment.yaml" in result.stdout
 assert insights_source + "templates/hpa.yaml" in result.stdout
 assert insights_source + "templates/service.yaml" not in result.stdout
 assert insights_source + "templates/serviceaccount.yaml" not in result.stdout  # Trace identity
+assert 'WEAVE_ENABLE_AGENT_INSIGHTS: "true"' in result.stdout
 for off in ("agent-lens.install=false", "weave-insights-worker.install=false"):
     result = render_insights(*insights_connection, off)
     assert result.returncode == 0, result.stderr
     assert insights_source not in result.stdout
-    assert 'WEAVE_ENABLE_AGENT_INSIGHTS: "false"' in result.stdout
+    assert 'WEAVE_ENABLE_AGENT_INSIGHTS:' not in result.stdout
 for master in ("true", "false"):
     result = render_insights(*insights_connection, "agent-lens.install=" + master,
                              "weave-insights-worker.install=true")
