@@ -11,9 +11,11 @@ CHART = ROOT / "charts/operator-wandb"
 SOURCES = [f"# Source: operator-wandb/charts/{service}/" for service in ("agent-pulse", "agent-pulse-tag-scoring-worker")]
 
 
-def render(*settings: str, values_file: Path | None = None) -> subprocess.CompletedProcess[str]:
+def render(*settings: str, values_file: Path | None = None, exclude_cluster: bool = True) -> subprocess.CompletedProcess[str]:
     command = ["helm", "template", "customer-a", str(CHART), "--namespace", "default",
                "--set", "weave-insights-worker.install=false"]
+    if exclude_cluster:
+        command.extend(["--set", "weave-insights-cluster.install=false"])
     if values_file is not None:
         command.extend(["--values", str(values_file)])
     for setting in settings:
@@ -374,6 +376,7 @@ print("Lens omits unresolved null limits while preserving inherited requests")
 insights_source = "# Source: operator-wandb/charts/weave-insights-worker/"
 insights_env = "weave-insights-worker.env."
 insights_settings = (
+    "weave-insights-cluster.install=false",
     "agent-lens.install=true",
     "agent-pulse.install=false",
     "agent-pulse-tag-scoring-worker.install=false",
@@ -436,3 +439,32 @@ assert result.returncode != 0 and "requires weave-trace.install" in result.stder
 result = render_insights(*insights_connection, "weave-insights-worker.image.tag=")
 assert result.returncode != 0 and "image.tag" in result.stderr, result.stderr
 print("Insights installation, opt-out, producer gate and partial connection validation passed")
+
+
+# Exercise the scheduler through real Helm dependency selection, not only unit templates.
+cluster_settings = (
+    "agent-pulse.install=false",
+    "agent-pulse-tag-scoring-worker.install=false",
+    "weave-trace.install=true",
+    "weave-insights-cluster.image.tag=test-release",
+)
+cluster_source = "# Source: operator-wandb/charts/weave-insights-cluster/"
+for settings, installed in (
+    ((), False),
+    (("agent-lens.install=false",), False),
+    (("agent-lens.install=true",), True),
+    (("agent-lens.install=true", "weave-insights-cluster.install=false"), False),
+):
+    result = render(*cluster_settings, *settings, exclude_cluster=False)
+    assert result.returncode == 0, result.stderr
+    assert (cluster_source in result.stdout) == installed, settings
+    if installed:
+        assert cluster_source + "templates/cronjob.yaml" in result.stdout
+        for template in ("deployment.yaml", "service.yaml", "hpa.yaml", "pdb.yaml", "serviceaccount.yaml"):
+            assert cluster_source + "templates/" + template not in result.stdout, template
+for enabled in ("true", "false"):
+    result = render(*cluster_settings, f"agent-lens.install={enabled}",
+                    "weave-insights-cluster.install=true", exclude_cluster=False)
+    assert result.returncode != 0, "a local opt-in must not bypass Lens enrollment"
+    assert "must be false" in result.stderr, result.stderr
+print("Clustering CronJob enrollment, opt-out and non-Deployment packaging passed")

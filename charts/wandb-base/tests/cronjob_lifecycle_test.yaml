@@ -1,0 +1,38 @@
+suite: CronJob execution bounds
+templates:
+- cronjob.yaml
+set:
+  cronJobs.example.schedule: 0 6 * * *
+  cronJobs.example.containers.sweep.args:
+  - run
+tests:
+- it: leaves omitted execution bounds to Kubernetes
+  asserts:
+  - notExists:
+      path: spec.jobTemplate.spec.backoffLimit
+  - notExists:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+- it: preserves explicit zero retries
+  set:
+    cronJobs.example.backoffLimit: 0
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.backoffLimit
+      value: 0
+- it: renders positive retry and deadline bounds
+  set:
+    cronJobs.example.backoffLimit: 2
+    cronJobs.example.activeDeadlineSeconds: 900
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.backoffLimit
+      value: 2
+  - equal:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+      value: 900
+- it: preserves null as an omitted retry bound
+  set:
+    cronJobs.example.backoffLimit: null
+  asserts:
+  - notExists:
+      path: spec.jobTemplate.spec.backoffLimit

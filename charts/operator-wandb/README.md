@@ -1000,3 +1000,15 @@ For authenticated Kafka, configure `weave-insights-worker.env.KAFKA_CLIENT_USER`
 and `KAFKA_CLIENT_PASSWORD` using the existing broker ConfigMap/Secret references,
 as with Trace's Python workers. Leave both absent for Bufstream/no-auth brokers:
 Python treats even an empty username as a request to use SASL.
+
+## Insights clustering CronJob
+
+`weave-insights-cluster` follows `agent-lens.install`; set its `install: false`
+to opt out. Supply an explicit Trace release image tag/digest. It reuses Trace's
+ClickHouse connection, ServiceAccount and Kafka settings, plus Redis.
+
+The daily sweep is suspended by default. Once the clustering worker and Insights
+schemas are ready, set
+`weave-insights-cluster.cronJobs.weave-insights-cluster.suspend: false`.
+It queues clustering runs without calling inference or embeddings. Configure
+schedule and job limits under the same `cronJobs.weave-insights-cluster` key.
