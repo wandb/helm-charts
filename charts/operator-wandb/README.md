@@ -772,6 +772,10 @@ requires a compatible application image and configuration.
 See [connection and upgrade details](docs/agent-lens.md) for MySQL overrides,
 TLS, image compatibility and existing-installation cutovers.
 
+Saved project guidelines are optional for extraction and clustering. Configure
+`WEAVE_INSIGHTS_LENS_URL` and `WEAVE_INSIGHTS_LENS_SECRET` together on each worker
+to use Pulse's internal API.
+
 ### Pulse (`agent-pulse`)
 
 Runs the API/UI and a ClusterIP Service, without an ingress. Requires MySQL,
@@ -795,12 +799,12 @@ supported. Check topic partitions and inference quotas before scaling. The defau
 Consumes Trace events, generates descriptions and embeds them. Uses the Trace
 image, identity, ClickHouse/Kafka settings and Redis. Set `EMBEDDING_BASE_URL` and
 `EMBEDDING_MODEL` in `env` to match the separately deployed embedding server.
+For the managed TEI server, the endpoint is
+`http://agent-lens-insights-embedding.<namespace>.svc.cluster.local:8080/v1`.
 Resources and HPA follow the Trace worker t-shirt bounds.
 
 For authenticated Kafka, set `KAFKA_CLIENT_USER` and `KAFKA_CLIENT_PASSWORD` in the
-Python workers' `env`; omit both for unauthenticated Bufstream. Saved project
-guidelines are optional: configure `WEAVE_INSIGHTS_LENS_URL` and
-`WEAVE_INSIGHTS_LENS_SECRET` together to use Pulse's internal API.
+Python workers' `env`; omit both for unauthenticated Bufstream.
 
 ### Clustering scheduler (`weave-insights-cluster`)
 

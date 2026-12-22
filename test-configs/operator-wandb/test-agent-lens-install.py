@@ -494,12 +494,14 @@ endpoint = cluster_worker_env + "=https://inference.example/v1"
 result = render_cluster_worker(endpoint)
 assert result.returncode == 0, result.stderr
 assert cluster_worker_source + "templates/deployment.yaml" in result.stdout
-for template in ("service.yaml", "hpa.yaml", "serviceaccount.yaml", "cronjob.yaml"):
+assert 'WEAVE_ENABLE_INSIGHTS_CLUSTER_RUNS: "true"' in result.stdout
+for template in ("service.yaml", "hpa.yaml", "serviceaccount.yaml", "cronjob.yaml", "pdb.yaml"):
     assert cluster_worker_source + "templates/" + template not in result.stdout, template
 for off in ("agent-lens.install=false", "weave-insights-cluster-worker.install=false"):
     result = render_cluster_worker(endpoint, off, "weave-trace.install=false")
     assert result.returncode == 0, result.stderr
     assert cluster_worker_source not in result.stdout
+    assert "WEAVE_ENABLE_INSIGHTS_CLUSTER_RUNS:" not in result.stdout
 for master in ("true", "false"):
     result = render_cluster_worker(endpoint, "agent-lens.install=" + master,
                                   "weave-insights-cluster-worker.install=true")
