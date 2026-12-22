@@ -29,49 +29,6 @@ The W&B Operator Helm chart is made up of multiple subcharts and components, eac
 - **etcd**: Distributed key-value store (used by bufstream)
 
 
-## Agent Lens metric-threshold alert worker
-
-`weave-trace-alert-worker.install` defaults to `false`. Enable it alongside
-`weave-trace.install` to run `python -m src.workers.alert_worker.alert_worker`
-in a separate deployment using the `wandb/weave-trace` image. Set the worker's
-`image.tag` or `image.digest` to the compatible server release used by your
-installation; the chart's `latest` default is not a compatibility guarantee.
-
-The chart rejects enabling the alert worker without `weave-trace.install` or
-a configured broker (in-chart Kafka/Bufstream or `global.kafka.brokerHost`).
-
-The worker shares the trace ServiceAccount, ClickHouse connection selection,
-CA configuration and trace ConfigMap. Enabling it also enables finished-call
-event production through `WEAVE_ENABLE_ONLINE_EVAL`, even when
-`weave-trace-worker.install` is `false`; it does not install the scoring worker.
-The worker needs a reachable Kafka-compatible broker, ClickHouse and Gorilla,
-the existing `weave-worker-auth` secret, and Redis for cross-replica alert
-suppression. Provision `weave.call_ended` and, for server images that start the
-span consumer in the same process, `weave.score_agent_spans`, with suitable
-consumer permissions and retention. Span-based alerts additionally require
-the selected server release's span-event producer configuration; enabling this
-worker alone does not enable agent scoring. Confirm the broker's initial-offset and
-retained-backlog behavior before first enablement.
-
-Use `global.kafka.brokerHost` / `brokerPort` for an external broker, or the
-chart's Kafka/Bufstream configuration. If broker authentication is required,
-configure `KAFKA_CLIENT_USER` and `KAFKA_CLIENT_PASSWORD` for both the trace
-producer and worker using the server release's supported mechanism; reference
-existing Secrets for credentials. Rendering the chart does not establish
-broker reachability, topic availability, or notification delivery.
-
-Worker-specific environment overrides, such as `ALERT_WORKER_BATCH_SIZE`, go
-under `weave-trace-alert-worker.env`. Resource and scaling overrides belong to
-that worker's values block. The inherited sizing presets need validation
-against actual call volume and rule complexity.
-
-Validate a finished call through to the configured automation destination in a
-non-production environment before customer enablement. Disabling the worker
-stops consumption; retain shared topics, offsets, storage and credentials for
-other workers and subsequent re-enablement. This chart configures operator-v1;
-Operator v2 requires a separate application in the server manifest in
-`wandb/core/onprem/server-manifest`.
-
 ## Upgrading to 0.45.0
 
 ### Legacy settings migration for on-prem installations using operator-v1
@@ -770,260 +727,98 @@ snapshot and use `global.bucket` (or `global.defaultBucket` when no customer buc
 is named) for bucket configuration. The default remains `true` to preserve existing
 self-managed behavior.
 
-## Agent Pulse on Dedicated
+## Agent Lens
 
-`agent-lens.install` defaults to `false`. Set it to `true` to enable the Lens
-workloads available in this chart release (Pulse and the Go tag scoring worker). Per-service install
-settings are optional opt-outs: `agent-pulse.install: false` excludes Pulse.
-Omit the per-service setting to follow the master switch; `install: true` is not
-supported for individual Lens services, so it cannot bypass the master switch.
+Set `agent-lens.install: true` to install Pulse, tag scoring, Insights extraction,
+the clustering worker and the suspended clustering CronJob. It defaults to `false`.
+Omit each service's `install` value to follow this switch; set `install: false`
+to exclude a service. Per-service `install: true` is not supported.
 
 ```yaml
 agent-lens:
   install: true
 weave-trace:
   install: true
-# Optional exclusion:
-# agent-pulse:
-#   install: false
 ```
 
-The optional workload adds the Pulse
-API/UI process and a ClusterIP Service; the tag worker is described below.
-Neither workload exposes an ingress, creates databases/users, or changes the existing migration mechanism.
+The services build on Trace:
 
-Before enabling it, supply an approved Agent Lens image tag/digest containing
-the [upstream base-path fix](https://github.com/wandb/agent-lens/pull/1495)
-and the [shared MySQL environment loader](https://github.com/wandb/agent-lens/pull/1586). The base-path fix is required for Trace
-endpoints served under `/traces`, including the bundled Trace service.
-
-All Lens services reuse Gorilla's MySQL host, port, user, password and CA references
-by default. Inherited credentials use Gorilla's URL-encoding convention and are
-decoded once by Lens; separate Lens override Secrets use raw credentials.
-For the inherited Gorilla connection, `global.mysql.agentLens.database` selects
-the shared Lens logical database
-(default `agent_lens`). With `connectionSecret` set, its `database` key selects
-the database for both workloads and this Helm database value is ignored.
-Provision the selected database and grant the selected MySQL user access before enabling Lens; the chart does not create it or change migration ownership.
-Custom MySQL CAs use the existing mounts and Gorilla-compatible custom TLS
-(encrypted, without chain/hostname verification). Set `MYSQL_TLS_MODE=true` to
-require verification. Without a CA, the loader uses `tls=preferred`, matching Gorilla's password-based connection configuration.
-RDS IAM token authentication is not supported by Lens: installations using it must
-provide a password-based override.
-
-For a separate MySQL connection, set `global.mysql.agentLens.connectionSecret` to
-an existing Secret with `host`, `port`, `user`, `password` and `database` keys.
-These map directly to `MYSQL_*` variables for every Lens service and replace
-Gorilla's connection settings entirely. Passwords are raw values; no URL encoding
-is needed. Optional `tlsMode` and `caCertPath` keys configure TLS for this connection.
-Use `tlsMode: "true"` for verified TLS with system roots plus any PEM referenced
-by `caCertPath`. Setting `caCertPath` without a mode selects Gorilla-compatible
-custom TLS. The Secret does not mount that file; use the existing certificate/volume
-configuration. Dedicated never emits `DATABASE_URL`; that format remains for SaaS compatibility.
-Per-service `connectionSecret` settings have moved to this umbrella setting.
-
-Changing connection settings does not copy existing Lens data. Prefer keeping
-an existing installation pointed at its current Lens database during this
-configuration migration. Before switching to a different server or logical
-database, the application/database owners must plan and complete a data cutover:
-
-- Back up the source and establish a tested restore path. Pause Lens writes and
-  workers for the final copy (or use an owner-approved replication/catch-up plan).
-- Copy the existing Lens schema and data, including migration metadata, using a
-  method supported by the source/target MySQL versions. Coordinate schema-version
-  compatibility with the application owners; provisioning an empty database or
-  running schema migrations alone does not transfer existing records.
-- Validate the destination's schema, records and application reads before
-  switching all Lens services together. Verify application writes after cutover
-  and retain the source and backups through the agreed rollback window.
-- If writes reach the new database, reconcile them before rolling back. Restoring
-  the old Secret/values alone would leave those newer writes behind.
-
-When upgrading from the old per-service connection Secret:
-
-1. Select an image containing the shared MySQL loader. It still accepts the old
-   `DATABASE_URL` configuration. If the current chart supplies `CLICKHOUSE_URL`
-   without `WF_CLICKHOUSE_DATABASE`, deploy the image and the new chart together
-   after preparing the MySQL connection.
-2. For a separate connection, have the existing secret-delivery owner populate
-   `host`, `port`, `user`, `password` and `database` in the target Secret **before**
-   changing the Helm values. Use the decoded URL components (raw password bytes),
-   with `port` set to `3306` if omitted from the old URL. Review TLS settings and
-   supply `tlsMode`/`caCertPath` and the required CA mount where needed. Keep the
-   existing Secret keys, including `DATABASE_URL`, while old consumers or rollback
-   still require them. Adding the new keys to the same Secret is supported; if
-   creating a new Secret, retain the old Secret for rollback.
-   Keep `DATABASE_URL` out of the new pods' `env` and `envFrom` sources because
-   it takes precedence over the new `MYSQL_*` settings.
-3. Remove `agent-pulse.connectionSecret` and
-   `agent-pulse-tag-scoring-worker.connectionSecret`, then set
-   `global.mysql.agentLens.connectionSecret` once to that prepared Secret.
-   Renaming the Helm value alone is insufficient: a Secret containing only
-   `DATABASE_URL` cannot start the new workloads. The override's `database` key
-   selects the logical database for every Lens service.
-4. If adopting the shared Gorilla connection instead, leave the umbrella
-   `connectionSecret` empty, remove the old per-service values, and provision the
-   database selected by `global.mysql.agentLens.database` plus the shared user's
-   grants before switching. Preserve the old Secret and values for rollback.
-
-ClickHouse reuses the complete `WF_CLICKHOUSE_*` configuration selected for Trace,
-including existing Secret/ConfigMap references; no separate Lens ClickHouse Secret
-or ConfigMap is created.
-The selected image must support Trace's `WF_CLICKHOUSE_HOST/PORT/USER/PASS/DATABASE`
-connection contract. The Go app enables HTTPS on port 8443, matching Trace; other
-ports use HTTP. The chart must not be used with an older image that only accepts
-`CLICKHOUSE_URL` and separate username/password variables.
-
-Pulse requires either the bundled Trace workload and its Service to be enabled,
-or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
-service. Supplying ClickHouse credentials alone does not provide a Trace API.
-For an external Trace service, leave `weave-trace.install` disabled and opt out of
-the tag-scoring worker, which requires Trace in the same Helm release:
-
-```yaml
-agent-pulse:
-  routing:
-    traceBaseUrl: https://trace.customer.example/traces
-agent-pulse-tag-scoring-worker:
-  install: false
+```text
+Trace → Kafka → tag scoring → ClickHouse tag results
+Trace → Kafka → Insights extraction → ClickHouse descriptions and vectors
+CronJob / on-demand API → Kafka → clustering worker → ClickHouse clusters
 ```
 
-The workload derives Gorilla and bundled Trace URLs using the installation's standard
-Service names. Override `routing.apiBaseUrl` or `routing.traceBaseUrl` when the
-installation changes them. The chart preserves global customer-CA mounts and
-runs the approved image's CA entrypoint with writable `/tmp` as UID 65534.
-`/health` is the existing process probe; deployment validation must separately
-check database, Gorilla and Trace connectivity.
+Extraction calls chat inference and a separately deployed embedding server.
+Clustering uses the stored vectors and chat inference for cluster names. Pulse
+provides the API/UI over Trace and Lens data; none of these workers ingests traces.
 
-Pulse requires inference settings at startup, and this chart supplies none.
-Provide them through `agent-pulse.env` or `agent-pulse.envFrom` before enabling
-Pulse. This chart runs no Pulse database migrations; prepare its schema before
-enablement.
-The service image is released separately from Gorilla; select its actual published
-repository and version, accounting for `global.repositoryPrefix` where used.
+### Shared configuration
 
-Pulse defaults to one replica with explicit resource requests/limits; it is not
-restricted to one pod. Override `agent-pulse.replicaCount` and
-`agent-pulse.resources` as needed. Pulse-specific t-shirt presets have not been
-qualified, so `global.size` does not automatically scale this service.
+Use explicit compatible image tags/digests and prepare the application schemas
+before enablement. The chart does not create databases or change migrations.
+Pulse and tag scoring share `global.mysql.agentLens`; all services reuse Trace's
+ClickHouse configuration. Insights extraction and clustering also use Redis.
+Existing CA mounts, identities and connection references are reused.
 
-The shared `wandb-base` HPA is available through
-`agent-pulse.autoscaling.horizontal`; it is disabled by default. Enabling it and
-setting `minReplicas`, `maxReplicas`, and utilization targets renders an HPA for
-the Pulse Deployment. Choose production scaling settings from service/load
-validation rather than treating the initial baseline as a capacity guarantee.
+Configure chat through each service's `env`/`envFrom`. The tag-scoring, extraction
+and clustering workers require an explicit `env.SERVERLESS_INFERENCE_BASE_URL`
+(literal or required Secret reference).
+W&B inference also needs `SERVERLESS_INFERENCE_MODEL`,
+`SERVERLESS_INFERENCE_WANDB_API_KEY` and `SERVERLESS_INFERENCE_BILLING_PROJECT`.
+Provision and rotate customer-specific credentials separately. BYO inference
+requires a compatible application image and configuration.
 
-`APP_ENV=production` is temporarily retained for image-only rollbacks to binaries
-predating wandb/agent-lens#1449. New binaries ignore it. Remove this compatibility
-setting after those images are no longer rollback targets.
+See [connection and upgrade details](docs/agent-lens.md) for MySQL overrides,
+TLS, image compatibility and existing-installation cutovers.
 
+### Pulse (`agent-pulse`)
 
-## Agent Pulse tag scoring worker on Dedicated
+Runs the API/UI and a ClusterIP Service, without an ingress. Requires MySQL,
+ClickHouse, Gorilla, Trace and inference configuration. Uses bundled Trace by
+default; override `routing.apiBaseUrl`/`routing.traceBaseUrl` when needed.
+It starts with one replica; resources, replicas and optional HPA are configurable.
 
-`agent-pulse-tag-scoring-worker` follows `agent-lens.install`. Set
-`agent-pulse-tag-scoring-worker.install: false` to exclude it.
+### Tag scoring (`agent-pulse-tag-scoring-worker`)
 
-Use an approved `wandb/agent-pulse` image tag or digest. The worker shares Pulse's
-`global.mysql.agentLens` configuration and Trace's ClickHouse connection. It
-requires an installed `weave-trace` producer and the `weave.score_agent_spans`
-Kafka topic. Trace enables scoring events when this worker is installed.
+Consumes `weave.score_agent_spans` and calls chat inference to score enabled tags.
+Requires bundled Trace, MySQL, ClickHouse and Kafka. Installation enables Trace's
+scoring-event producer. Reuses the Kafka ConfigMap/Secret; SASL/PLAIN is supported,
+with an empty username for unauthenticated Bufstream. Kafka TLS/SCRAM are unsupported.
 
-The worker reuses the existing Kafka ConfigMap and password Secret. Configure
-`global.kafka.brokerHost` for an external broker, or use bundled Kafka/Bufstream.
-A nonempty `KAFKA_CLIENT_USER` enables SASL/PLAIN and requires a password; leave
-the username empty for unauthenticated Bufstream. Kafka TLS and SCRAM are not
-supported. Producer and consumer must use the same broker/topic and compatible
-credentials. Use an isolated broker/topic boundary for each installation.
+Resources and HPA follow the Trace worker t-shirt bounds; service overrides are
+supported. Check topic partitions and inference quotas before scaling. The default
+`kafka.autoOffsetReset: latest` does not backfill existing messages.
 
-Configure inference through the worker's `env` settings:
+### Insights extraction (`weave-insights-worker`)
 
-```yaml
-agent-pulse-tag-scoring-worker:
-  env:
-    SERVERLESS_INFERENCE_BASE_URL: https://api.inference.wandb.ai
-    SERVERLESS_INFERENCE_MODEL: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B
-    SERVERLESS_INFERENCE_WANDB_API_KEY:
-      valueFrom:
-        secretKeyRef:
-          name: agent-lens-inference
-          key: api-key
-    SERVERLESS_INFERENCE_BILLING_PROJECT:
-      valueFrom:
-        secretKeyRef:
-          name: agent-lens-inference
-          key: billing-project
-```
+Consumes Trace events, generates descriptions and embeds them. Uses the Trace
+image, identity, ClickHouse/Kafka settings and Redis. Set `EMBEDDING_BASE_URL` and
+`EMBEDDING_MODEL` in `env` to match the separately deployed embedding server.
+Resources and HPA follow the Trace worker t-shirt bounds.
 
-The endpoint must be an explicit literal or required Secret reference in `env`;
-`envFrom` alone cannot supply it. CoreWeave Serverless credentials must belong to
-an MT-SaaS W&B/Forge identity with access to the selected model and project.
-Use a customer-specific key; provision and rotate the referenced credentials
-separately. BYO inference requires compatible application configuration.
+For authenticated Kafka, set `KAFKA_CLIENT_USER` and `KAFKA_CLIENT_PASSWORD` in the
+Python workers' `env`; omit both for unauthenticated Bufstream. Saved project
+guidelines are optional: configure `WEAVE_INSIGHTS_LENS_URL` and
+`WEAVE_INSIGHTS_LENS_SECRET` together to use Pulse's internal API.
 
-Resources and HPA follow `global.size`, with a service-level `size` override.
-Replica ranges match `weave-trace-worker`: small 1–4, medium 1–6, large 2–10,
-xlarge 2–15 and xxlarge 2–20. Override `resources` and
-`autoscaling.horizontal` as needed; HPA is disabled for no-size/testing profiles.
-Verify topic partitions and inference quotas before increasing replicas.
-`kafka.consumerGroupID` and `kafka.autoOffsetReset` are configurable; the default
-`latest` offset starts new consumers at the end rather than backfilling.
+### Clustering scheduler (`weave-insights-cluster`)
 
-Prepare the Lens schema before enablement. The worker has no HTTP Service or
-probe. It uses the shared CA mounts, non-root runtime and Secret reloader.
+Queues clustering requests using ClickHouse, Kafka and Redis. The CronJob defaults
+to 07:00 and 19:00 `America/Los_Angeles`, suspended. After schemas and the clustering
+worker are ready, set `cronJobs.weave-insights-cluster.suspend: false` under this
+service. Schedule, timezone and job limits are configurable.
 
-## Insights extraction worker
+### Clustering worker (`weave-insights-cluster-worker`)
 
-`weave-insights-worker` follows `agent-lens.install`; set its `install: false` to
-opt out. It runs `python -m src.workers.insights_worker` in the approved
-`wandb/weave-trace` release image, using Trace's ServiceAccount, ClickHouse and
-worker-auth Secret, and the existing Kafka/Redis configuration. It does not
-connect directly to MySQL or need a GPU. Resources/HPA follow Trace worker
-t-shirt bounds; these are initial allocations pending Dedicated QA.
+Consumes scheduled or on-demand requests, clusters stored vectors and writes the
+results to ClickHouse. Reuses Trace's image, identity, Kafka/ClickHouse settings and
+Redis; calls chat inference for names, without calling the embedding server.
+Starts with one replica and `Recreate` updates, requesting 1 CPU/8 GiB with a
+2 CPU/32 GiB limit. Resources are configurable; HPA is off by default.
 
-Supply an explicit image tag/digest and service-level `env` values for
-`SERVERLESS_INFERENCE_BASE_URL`, `EMBEDDING_BASE_URL` and `EMBEDDING_MODEL`
-(literals or required Secret references). Direct W&B chat also needs the
-`SERVERLESS_INFERENCE_WANDB_API_KEY`/`SERVERLESS_INFERENCE_BILLING_PROJECT` pair
-and a supported `SERVERLESS_INFERENCE_MODEL`. Dedicated managed inference reuses
-the tenant Secret. BYO configuration is separately owned and requires compatible
-images; a disabled URL alone does not supply BYO support.
+### Metric-threshold alerts (`weave-trace-alert-worker`)
 
-Provision the embedding server separately and configure its endpoint and served
-model ID, regardless of the chat provider. For the managed TEI deployment, use
-`http://agent-lens-insights-embedding.<namespace>.svc.cluster.local:8080/v1`.
-
-Saved project guidelines are optional. Configure `WEAVE_INSIGHTS_LENS_URL` and
-`WEAVE_INSIGHTS_LENS_SECRET` together to use Pulse's internal API. Prepare the
-Insights schemas and verify upstream connectivity before enablement.
-
-For authenticated Kafka, configure `weave-insights-worker.env.KAFKA_CLIENT_USER`
-and `KAFKA_CLIENT_PASSWORD` using the existing broker ConfigMap/Secret references,
-as with Trace's Python workers. Leave both absent for Bufstream/no-auth brokers:
-Python treats even an empty username as a request to use SASL.
-
-## Insights clustering CronJob
-
-`weave-insights-cluster` follows `agent-lens.install`; set its `install: false`
-to opt out. Supply an explicit Trace release image tag/digest. It reuses Trace's
-ClickHouse connection, ServiceAccount and Kafka settings, plus Redis.
-
-The sweep runs at 07:00 and 19:00 in `America/Los_Angeles` and is suspended by
-default. Once the clustering worker and Insights schemas are ready, set
-`weave-insights-cluster.cronJobs.weave-insights-cluster.suspend: false`.
-It queues clustering runs without calling inference or embeddings. Configure
-schedule, timezone and job limits under the same
-`cronJobs.weave-insights-cluster` key.
-
-## Insights clustering worker
-
-`weave-insights-cluster-worker` follows `agent-lens.install`; set its `install: false`
-to opt out. It uses Trace's release image, identity, ClickHouse and Kafka settings,
-plus Redis. Supply an explicit image tag/digest and `env.SERVERLESS_INFERENCE_BASE_URL`
-(literal or required Secret reference), with the matching inference model and
-credentials for cluster naming. Kafka authentication uses the same explicit env
-configuration as the Insights worker.
-
-It runs one replica with `Recreate` updates, initially requesting 1 CPU/8 GiB and
-limited to 2 CPUs/32 GiB. Resource overrides use the standard chart settings.
-Prepare the existing schemas and deploy this worker before unsuspending the
-clustering CronJob. It clusters stored vectors without calling an embedding server.
+Enabled separately through `weave-trace-alert-worker.install`, not the Lens switch.
+Consumes Trace events and delivers configured alerts. See the [alert worker
+requirements](docs/agent-lens.md#metric-threshold-alert-worker) before enabling it.
