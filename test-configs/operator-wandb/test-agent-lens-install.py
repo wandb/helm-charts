@@ -4,6 +4,7 @@
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +20,32 @@ def render(*settings: str, values_file: Path | None = None) -> subprocess.Comple
     for setting in settings:
         command.extend(["--set", setting])
     return subprocess.run(command, text=True, capture_output=True)
+
+
+# Keep the documented opt-outs authoritative, without render() disabling Insights.
+readme = (CHART / "README.md").read_text()
+external_trace_section = readme.split("For an external Trace service,", 1)[1]
+external_trace_example = re.search(r"```yaml\n(.*?)```", external_trace_section, re.DOTALL)
+assert external_trace_example is not None
+with tempfile.TemporaryDirectory() as directory:
+    values = Path(directory) / "external-trace.yaml"
+    values.write_text(external_trace_example.group(1))
+    result = subprocess.run(
+        ["helm", "template", "customer-a", str(CHART), "--values", str(values),
+         "--set", "agent-lens.install=true", "--set", "weave-trace.install=false",
+         "--set", "agent-pulse.image.tag=test-release",
+         "--set", "global.mysql.agentLens.connectionSecret=lens-connections"],
+        text=True, capture_output=True,
+    )
+assert result.returncode == 0, result.stderr
+assert SOURCES[0] + "templates/deployment.yaml" in result.stdout
+assert SOURCES[1] not in result.stdout
+assert "# Source: operator-wandb/charts/weave-insights-worker/" not in result.stdout
+assert re.search(
+    r"name: WEAVE_CLIENT_BASE_URL\s+value: https://trace.customer.example/traces",
+    result.stdout,
+)
+print("README external Trace example renders Pulse without either worker")
 
 
 for settings in (

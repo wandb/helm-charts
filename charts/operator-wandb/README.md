@@ -773,8 +773,9 @@ self-managed behavior.
 ## Agent Pulse on Dedicated
 
 `agent-lens.install` defaults to `false`. Set it to `true` to enable the Lens
-workloads available in this chart release (Pulse and the Go tag scoring worker). Per-service install
-settings are optional opt-outs: `agent-pulse.install: false` excludes Pulse.
+workloads available in this chart release (Pulse, the Go tag scoring worker and
+Insights extraction worker). Per-service install settings are optional opt-outs:
+`agent-pulse.install: false` excludes Pulse.
 Omit the per-service setting to follow the master switch; `install: true` is not
 supported for individual Lens services, so it cannot bypass the master switch.
 
@@ -797,7 +798,7 @@ the [upstream base-path fix](https://github.com/wandb/agent-lens/pull/1495)
 and the [shared MySQL environment loader](https://github.com/wandb/agent-lens/pull/1586). The base-path fix is required for Trace
 endpoints served under `/traces`, including the bundled Trace service.
 
-All Lens services reuse Gorilla's MySQL host, port, user, password and CA references
+Pulse and the Go tag scoring worker reuse Gorilla's MySQL host, port, user, password and CA references
 by default. Inherited credentials use Gorilla's URL-encoding convention and are
 decoded once by Lens; separate Lens override Secrets use raw credentials.
 For the inherited Gorilla connection, `global.mysql.agentLens.database` selects
@@ -878,13 +879,15 @@ Pulse requires either the bundled Trace workload and its Service to be enabled,
 or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
 service. Supplying ClickHouse credentials alone does not provide a Trace API.
 For an external Trace service, leave `weave-trace.install` disabled and opt out of
-the tag-scoring worker, which requires Trace in the same Helm release:
+both workers, which require Trace in the same Helm release:
 
 ```yaml
 agent-pulse:
   routing:
     traceBaseUrl: https://trace.customer.example/traces
 agent-pulse-tag-scoring-worker:
+  install: false
+weave-insights-worker:
   install: false
 ```
 
@@ -928,7 +931,9 @@ Use an approved `wandb/agent-pulse` image tag or digest. The worker shares Pulse
 requires an installed `weave-trace` producer and the `weave.score_agent_spans`
 Kafka topic. Trace enables scoring events when this worker is installed.
 
-The worker reuses the existing Kafka ConfigMap and password Secret. Configure
+The worker reuses the installation's Kafka/Bufstream endpoint. For authenticated
+external Kafka, explicitly set `KAFKA_CLIENT_USER` and reference the password
+Secret under `agent-pulse-tag-scoring-worker.env`. Configure
 `global.kafka.brokerHost` for an external broker, or use bundled Kafka/Bufstream.
 A nonempty `KAFKA_CLIENT_USER` enables SASL/PLAIN and requires a password; leave
 the username empty for unauthenticated Bufstream. Kafka TLS and SCRAM are not
@@ -973,6 +978,10 @@ probe. It uses the shared CA mounts, non-root runtime and Secret reloader.
 
 ## Insights extraction worker
 
+When upgrading an existing Lens installation with `agent-lens.install: true`,
+configure Insights as described below or set `weave-insights-worker.install: false`
+before upgrading. For Pulse with external Trace, disable both workers as shown above.
+
 `weave-insights-worker` follows `agent-lens.install`; set its `install: false` to
 opt out. It runs `python -m src.workers.insights_worker` in the approved
 `wandb/weave-trace` release image, using Trace's ServiceAccount, ClickHouse and
@@ -996,7 +1005,8 @@ Saved project guidelines are optional. Configure `WEAVE_INSIGHTS_LENS_URL` and
 `WEAVE_INSIGHTS_LENS_SECRET` together to use Pulse's internal API. Prepare the
 Insights schemas and verify upstream connectivity before enablement.
 
-For authenticated Kafka, configure `weave-insights-worker.env.KAFKA_CLIENT_USER`
-and `KAFKA_CLIENT_PASSWORD` using the existing broker ConfigMap/Secret references,
-as with Trace's Python workers. Leave both absent for Bufstream/no-auth brokers:
-Python treats even an empty username as a request to use SASL.
+Reuses the installation's Kafka/Bufstream endpoint. For unauthenticated Bufstream,
+omit `KAFKA_CLIENT_USER` and `KAFKA_CLIENT_PASSWORD`. For authenticated Kafka, set
+the username explicitly or reference the bundled Kafka ConfigMap, and reference
+the password Secret under `weave-insights-worker.env`. Configure matching
+credentials on Trace. Python treats even an empty username as a request to use SASL.

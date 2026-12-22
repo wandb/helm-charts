@@ -28,6 +28,8 @@
   {{- end -}}
 {{ include "wandb.weaveTraceClickhouseEnvs" . }}
 {{ include "wandb.redisEnvs" . }}
+  {{/* envFrom copies the URL literally. Set it here so Kubernetes
+       expands the Redis host, port and password references. */}}
 - name: WEAVE_REDIS_URL
   value: {{ include "wandb.redis.connectionString" . | trim | quote }}
   {{/* Like Trace's Python workers, omit Kafka auth unless supplied in env. */}}
