@@ -1007,8 +1007,9 @@ Python treats even an empty username as a request to use SASL.
 to opt out. Supply an explicit Trace release image tag/digest. It reuses Trace's
 ClickHouse connection, ServiceAccount and Kafka settings, plus Redis.
 
-The daily sweep is suspended by default. Once the clustering worker and Insights
-schemas are ready, set
+The sweep runs at 07:00 and 19:00 in `America/Los_Angeles` and is suspended by
+default. Once the clustering worker and Insights schemas are ready, set
 `weave-insights-cluster.cronJobs.weave-insights-cluster.suspend: false`.
 It queues clustering runs without calling inference or embeddings. Configure
-schedule and job limits under the same `cronJobs.weave-insights-cluster` key.
+schedule, timezone and job limits under the same
+`cronJobs.weave-insights-cluster` key.

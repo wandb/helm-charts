@@ -18,6 +18,7 @@ set:
   weave-insights-cluster.image.tag: test-release
 tests:
 - it: renders a suspended bounded sweep using the Trace release and identity
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   asserts:
   - equal:
       path: kind
@@ -27,7 +28,7 @@ tests:
       value: true
   - equal:
       path: spec.schedule
-      value: 0 6 * * *
+      value: 0 7,19 * * *
   - equal:
       path: spec.concurrencyPolicy
       value: Forbid
@@ -97,8 +98,14 @@ tests:
       content:
         name: temp-dir
         mountPath: /tmp/
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  - equal:
+      path: spec.timeZone
+      value: America/Los_Angeles
 - it: uses existing Trace and Redis sources without new connection objects
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.redis.secret.secretName: customer-redis
+    global.redis.secret.secretKey: password
   asserts:
   - contains:
       path: spec.jobTemplate.spec.template.spec.containers[0].envFrom
@@ -123,11 +130,9 @@ tests:
           secretKeyRef:
             name: weave-worker-auth
             key: key
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
-  set:
-    global.redis.secret.secretName: customer-redis
-    global.redis.secret.secretKey: password
+            optional: true
 - it: keeps chat and embedding credentials unnecessary and out of inherited env
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.extraEnv.SERVERLESS_INFERENCE_WANDB_API_KEY: must-not-inherit
     global.extraEnv.OPENAI_API_KEY: must-not-inherit
@@ -152,13 +157,14 @@ tests:
       content:
         name: KAFKA_CLIENT_USER
       any: true
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: accepts explicit schedule activation and bounded job overrides
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     weave-insights-cluster.cronJobs.weave-insights-cluster.suspend: false
     weave-insights-cluster.cronJobs.weave-insights-cluster.schedule: '*/30 * * * *'
     weave-insights-cluster.cronJobs.weave-insights-cluster.activeDeadlineSeconds: 600
     weave-insights-cluster.cronJobs.weave-insights-cluster.backoffLimit: 2
+    weave-insights-cluster.cronJobs.weave-insights-cluster.timeZone: Etc/UTC
   asserts:
   - equal:
       path: spec.suspend
@@ -172,8 +178,11 @@ tests:
   - equal:
       path: spec.jobTemplate.spec.backoffLimit
       value: 2
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  - equal:
+      path: spec.timeZone
+      value: Etc/UTC
 - it: supports a pinned image digest
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     weave-insights-cluster.image.tag: ''
     weave-insights-cluster.image.digest: sha256:test-digest
@@ -181,37 +190,39 @@ tests:
   - equal:
       path: spec.jobTemplate.spec.template.spec.containers[0].image
       value: wandb/weave-trace@sha256:test-digest
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: rejects an unspecified release image
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     weave-insights-cluster.image.tag: ''
   asserts:
   - failedTemplate:
       errorMessage: weave-insights-cluster requires an explicit image.tag or image.digest
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: requires the existing Trace configuration and identity
+  template: templates/weave-insights-cluster-validation.yaml
   set:
     weave-trace.install: false
   asserts:
   - failedTemplate:
       errorMessage: weave-insights-cluster requires weave-trace.install=true for shared
         configuration and identity
-  template: templates/weave-insights-cluster-validation.yaml
 - it: honors the local opt out
+  template: templates/weave-insights-cluster-validation.yaml
   set:
     weave-insights-cluster.install: false
+    weave-trace.install: false
   asserts:
   - hasDocuments:
       count: 0
-  template: templates/weave-insights-cluster-validation.yaml
 - it: does not install with Lens disabled
+  template: templates/weave-insights-cluster-validation.yaml
   set:
     agent-lens.install: false
+    weave-trace.install: false
   asserts:
   - hasDocuments:
       count: 0
-  template: templates/weave-insights-cluster-validation.yaml
 - it: supports normal scheduling overrides without a GCP node pool assumption
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.nodeSelector:
       wandb.ai/pool: workers
@@ -232,8 +243,8 @@ tests:
         operator: Equal
         value: weave
         effect: NoSchedule
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: supports explicit per-job resource overrides
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     weave-insights-cluster.cronJobs.weave-insights-cluster.containers.sweep.resources.requests.memory: 1Gi
   asserts:
@@ -243,8 +254,8 @@ tests:
   - equal:
       path: spec.jobTemplate.spec.template.spec.containers[0].resources.requests.cpu
       value: 250m
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: allows Python Kafka auth through existing references
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     weave-insights-cluster.env.KAFKA_CLIENT_USER:
       valueFrom:
@@ -273,8 +284,8 @@ tests:
           secretKeyRef:
             name: existing-kafka
             key: password
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: keeps the producer allocation without scaling for no size
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.size: ''
   asserts:
@@ -288,8 +299,8 @@ tests:
         limits:
           cpu: 500m
           memory: 2Gi
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: keeps the producer allocation without scaling for testing
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.size: testing
   asserts:
@@ -303,8 +314,8 @@ tests:
         limits:
           cpu: 500m
           memory: 2Gi
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: keeps the producer allocation without scaling for small
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.size: small
   asserts:
@@ -318,8 +329,8 @@ tests:
         limits:
           cpu: 500m
           memory: 2Gi
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: keeps the producer allocation without scaling for medium
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.size: medium
   asserts:
@@ -333,8 +344,8 @@ tests:
         limits:
           cpu: 500m
           memory: 2Gi
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: keeps the producer allocation without scaling for large
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.size: large
   asserts:
@@ -348,8 +359,8 @@ tests:
         limits:
           cpu: 500m
           memory: 2Gi
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: keeps the producer allocation without scaling for xlarge
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.size: xlarge
   asserts:
@@ -363,8 +374,8 @@ tests:
         limits:
           cpu: 500m
           memory: 2Gi
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: keeps the producer allocation without scaling for xxlarge
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.size: xxlarge
   asserts:
@@ -378,8 +389,8 @@ tests:
         limits:
           cpu: 500m
           memory: 2Gi
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: keeps the producer allocation without scaling for custom
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
     global.size: custom
   asserts:
@@ -393,7 +404,6 @@ tests:
         limits:
           cpu: 500m
           memory: 2Gi
-  template: charts/weave-insights-cluster/templates/cronjob.yaml
 - it: does not create deployment for the sweep
   template: charts/weave-insights-cluster/templates/deployment.yaml
   asserts:
