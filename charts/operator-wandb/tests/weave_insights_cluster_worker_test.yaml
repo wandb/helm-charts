@@ -4,6 +4,8 @@ templates:
 - charts/weave-insights-cluster-worker/templates/hpa.yaml
 - charts/weave-insights-cluster-worker/templates/service.yaml
 - templates/weave-insights-cluster-worker-validation.yaml
+- charts/weave-insights-cluster-worker/templates/pdb.yaml
+- templates/weave-trace.yaml
 release:
   name: customer-a
   namespace: customer-a
@@ -53,7 +55,7 @@ tests:
   asserts:
   - equal:
       path: spec.template.spec.containers[0].resources
-      value: &id001
+      value: &initial_resources
         requests:
           cpu: '1'
           memory: 8Gi
@@ -78,7 +80,7 @@ tests:
   asserts:
   - equal:
       path: spec.template.spec.containers[0].resources
-      value: *id001
+      value: *initial_resources
   - equal:
       path: spec.replicas
       value: 1
@@ -96,7 +98,7 @@ tests:
   asserts:
   - equal:
       path: spec.template.spec.containers[0].resources
-      value: *id001
+      value: *initial_resources
   - equal:
       path: spec.replicas
       value: 1
@@ -114,7 +116,7 @@ tests:
   asserts:
   - equal:
       path: spec.template.spec.containers[0].resources
-      value: *id001
+      value: *initial_resources
   - equal:
       path: spec.replicas
       value: 1
@@ -132,7 +134,7 @@ tests:
   asserts:
   - equal:
       path: spec.template.spec.containers[0].resources
-      value: *id001
+      value: *initial_resources
   - equal:
       path: spec.replicas
       value: 1
@@ -150,7 +152,7 @@ tests:
   asserts:
   - equal:
       path: spec.template.spec.containers[0].resources
-      value: *id001
+      value: *initial_resources
   - equal:
       path: spec.replicas
       value: 1
@@ -168,7 +170,7 @@ tests:
   asserts:
   - equal:
       path: spec.template.spec.containers[0].resources
-      value: *id001
+      value: *initial_resources
   - equal:
       path: spec.replicas
       value: 1
@@ -427,3 +429,162 @@ tests:
   set:
     weave-insights-cluster-worker.image.tag: ''
     weave-insights-cluster-worker.image.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+- it: enables on demand clustering when the actual consumer is installed
+  template: templates/weave-trace.yaml
+  asserts:
+  - equal:
+      path: data.WEAVE_ENABLE_INSIGHTS_CLUSTER_RUNS
+      value: 'true'
+  - notExists:
+      path: data.WEAVE_ENABLE_AGENT_INSIGHTS
+- it: omits the on demand flag when agent-lens.install is false
+  template: templates/weave-trace.yaml
+  asserts:
+  - notExists:
+      path: data.WEAVE_ENABLE_INSIGHTS_CLUSTER_RUNS
+  set:
+    agent-lens.install: false
+- it: omits the on demand flag when weave-insights-cluster-worker.install is false
+  template: templates/weave-trace.yaml
+  asserts:
+  - notExists:
+      path: data.WEAVE_ENABLE_INSIGHTS_CLUSTER_RUNS
+  set:
+    weave-insights-cluster-worker.install: false
+- it: does not render a disruption budget for the singleton worker
+  template: charts/weave-insights-cluster-worker/templates/pdb.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: requires the shared Trace configuration and identity
+  template: templates/weave-insights-cluster-worker-validation.yaml
+  asserts:
+  - failedTemplate:
+      errorMessage: weave-insights-cluster-worker requires weave-trace.install=true for shared configuration
+        and identity
+  set:
+    weave-trace.install: false
+- it: omits automatic Numba threads for CPU limit None
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: NUMBA_NUM_THREADS
+      any: true
+  - notExists:
+      path: spec.template.spec.containers[0].resources.limits.cpu
+  set:
+    weave-insights-cluster-worker.resources.limits.cpu: null
+- it: omits automatic Numba threads for CPU limit 0
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: NUMBA_NUM_THREADS
+      any: true
+  set:
+    weave-insights-cluster-worker.resources.limits.cpu: 0
+- it: omits automatic Numba threads for CPU limit '0'
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: NUMBA_NUM_THREADS
+      any: true
+  set:
+    weave-insights-cluster-worker.resources.limits.cpu: '0'
+- it: omits automatic Numba threads for CPU limit '0m'
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: NUMBA_NUM_THREADS
+      any: true
+  set:
+    weave-insights-cluster-worker.resources.limits.cpu: 0m
+- it: omits automatic Numba threads for CPU limit '0.0'
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: NUMBA_NUM_THREADS
+      any: true
+  set:
+    weave-insights-cluster-worker.resources.limits.cpu: '0.0'
+- it: omits automatic Numba threads for CPU limit '0e3'
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: NUMBA_NUM_THREADS
+      any: true
+  set:
+    weave-insights-cluster-worker.resources.limits.cpu: 0e3
+- it: uses the effective container CPU limit when the service limit is absent
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources.limits.cpu
+      value: '3'
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: NUMBA_NUM_THREADS
+        valueFrom:
+          resourceFieldRef:
+            resource: limits.cpu
+  set:
+    weave-insights-cluster-worker.resources.limits.cpu: null
+    weave-insights-cluster-worker.containers.weave-insights-cluster-worker.resources.limits.cpu: '3'
+- it: preserves null request inheritance under testing
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests.cpu
+      value: 100m
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests.memory
+      value: 128Mi
+  set:
+    global.size: testing
+    weave-insights-cluster-worker.resources.requests.cpu: null
+    weave-insights-cluster-worker.resources.requests.memory: null
+- it: preserves null request inheritance under small
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[0].resources.requests.cpu
+  - notExists:
+      path: spec.template.spec.containers[0].resources.requests.memory
+  set:
+    global.size: small
+    weave-insights-cluster-worker.resources.requests.cpu: null
+    weave-insights-cluster-worker.resources.requests.memory: null
+- it: uses the existing Redis password Secret in its connection URL
+  template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: REDIS_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: customer-redis
+            key: password
+            optional: true
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEAVE_REDIS_URL
+        value: redis://:$(REDIS_PASSWORD)@$(REDIS_HOST):$(REDIS_PORT)$(REDIS_PARAMS)
+  set:
+    global.redis.secret.secretName: customer-redis
+    global.redis.secret.secretKey: password
+    global.redis.host: redis.example
+    global.redis.port: 6380

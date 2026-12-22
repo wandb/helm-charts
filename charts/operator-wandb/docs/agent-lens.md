@@ -157,3 +157,9 @@ other workers and subsequent re-enablement. This chart configures operator-v1;
 Operator v2 requires a separate application in the server manifest in
 `wandb/core/onprem/server-manifest`.
 
+## Resource overrides
+
+The clustering worker follows shared chart inheritance: container resources take
+precedence over service resources, then sizing defaults. A null override inherits
+an available lower-priority value. In particular, `global.size: testing` supplies
+100m CPU and 128Mi memory requests when the service requests are nulled.
