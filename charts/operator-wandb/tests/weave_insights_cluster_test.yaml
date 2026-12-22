@@ -1,0 +1,531 @@
+suite: Clustering sweep shared infrastructure and job lifecycle
+templates:
+- charts/weave-insights-cluster/templates/cronjob.yaml
+- templates/weave-insights-cluster-validation.yaml
+- charts/weave-insights-cluster/templates/deployment.yaml
+- charts/weave-insights-cluster/templates/service.yaml
+- charts/weave-insights-cluster/templates/hpa.yaml
+- charts/weave-insights-cluster/templates/pdb.yaml
+release:
+  name: customer-a
+  namespace: customer-a
+set:
+  agent-lens.install: true
+  agent-pulse.install: false
+  agent-pulse-tag-scoring-worker.install: false
+  weave-insights-worker.install: false
+  weave-trace.install: true
+  weave-insights-cluster.image.tag: test-release
+tests:
+- it: renders a suspended bounded sweep using the Trace release and identity
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  asserts:
+  - equal:
+      path: kind
+      value: CronJob
+  - equal:
+      path: spec.suspend
+      value: true
+  - equal:
+      path: spec.schedule
+      value: 0 7,19 * * *
+  - equal:
+      path: spec.concurrencyPolicy
+      value: Forbid
+  - equal:
+      path: spec.jobTemplate.spec.backoffLimit
+      value: 0
+  - equal:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+      value: 900
+  - equal:
+      path: spec.jobTemplate.spec.ttlSecondsAfterFinished
+      value: 86400
+  - equal:
+      path: spec.successfulJobsHistoryLimit
+      value: 1
+  - equal:
+      path: spec.failedJobsHistoryLimit
+      value: 1
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.restartPolicy
+      value: Never
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.serviceAccountName
+      value: customer-a-weave-trace
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].image
+      value: wandb/weave-trace:test-release
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].args
+      value:
+      - python
+      - -m
+      - src.workers.insights_cluster
+  - notExists:
+      path: spec.jobTemplate.spec.template.spec.containers[0].readinessProbe
+  - notExists:
+      path: spec.jobTemplate.spec.template.spec.initContainers
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: WEAVE_INSIGHTS_CLUSTER_JOB_NAME
+        valueFrom:
+          fieldRef:
+            fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: SSL_CERT_FILE
+        value: /etc/ssl/certs/ca-certificates.crt
+  - notContains:
+      path: spec.jobTemplate.spec.template.spec.volumes
+      content:
+        name: weave-trace-internal-jwt
+      any: true
+  - notContains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+      content:
+        name: weave-trace-internal-jwt
+      any: true
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.volumes
+      content:
+        name: temp-dir
+        emptyDir: {}
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+      content:
+        name: temp-dir
+        mountPath: /tmp/
+  - equal:
+      path: spec.timeZone
+      value: America/Los_Angeles
+- it: uses existing Trace and Redis sources without new connection objects
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.redis.secret.secretName: customer-redis
+    global.redis.secret.secretKey: password
+  asserts:
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].envFrom
+      content:
+        configMapRef:
+          name: customer-a-weave-trace-configmap
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].envFrom
+      content:
+        configMapRef:
+          name: customer-a-redis-configmap
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: WEAVE_REDIS_URL
+        value: redis://:$(REDIS_PASSWORD)@$(REDIS_HOST):$(REDIS_PORT)$(REDIS_PARAMS)
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: WANDB_INTERNAL_SERVICE_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: weave-worker-auth
+            key: key
+            optional: true
+- it: keeps chat and embedding credentials unnecessary and out of inherited env
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.extraEnv.SERVERLESS_INFERENCE_WANDB_API_KEY: must-not-inherit
+    global.extraEnv.OPENAI_API_KEY: must-not-inherit
+  asserts:
+  - notContains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: OPENAI_API_KEY
+      any: true
+  - notContains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: SERVERLESS_INFERENCE_WANDB_API_KEY
+      any: true
+  - notContains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: EMBEDDING_BASE_URL
+      any: true
+  - notContains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_USER
+      any: true
+- it: accepts explicit schedule activation and bounded job overrides
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    weave-insights-cluster.cronJobs.weave-insights-cluster.suspend: false
+    weave-insights-cluster.cronJobs.weave-insights-cluster.schedule: '*/30 * * * *'
+    weave-insights-cluster.cronJobs.weave-insights-cluster.activeDeadlineSeconds: 600
+    weave-insights-cluster.cronJobs.weave-insights-cluster.backoffLimit: 2
+    weave-insights-cluster.cronJobs.weave-insights-cluster.timeZone: Etc/UTC
+  asserts:
+  - equal:
+      path: spec.suspend
+      value: false
+  - equal:
+      path: spec.schedule
+      value: '*/30 * * * *'
+  - equal:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+      value: 600
+  - equal:
+      path: spec.jobTemplate.spec.backoffLimit
+      value: 2
+  - equal:
+      path: spec.timeZone
+      value: Etc/UTC
+- it: supports a pinned image digest
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    weave-insights-cluster.image.tag: ''
+    weave-insights-cluster.image.digest: sha256:test-digest
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].image
+      value: wandb/weave-trace@sha256:test-digest
+- it: rejects an unspecified release image
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    weave-insights-cluster.image.tag: ''
+  asserts:
+  - failedTemplate:
+      errorMessage: weave-insights-cluster requires an explicit image.tag or image.digest
+- it: requires the existing Trace configuration and identity
+  template: templates/weave-insights-cluster-validation.yaml
+  set:
+    weave-trace.install: false
+  asserts:
+  - failedTemplate:
+      errorMessage: weave-insights-cluster requires weave-trace.install=true for shared
+        configuration and identity
+- it: honors the local opt out
+  template: templates/weave-insights-cluster-validation.yaml
+  set:
+    weave-insights-cluster.install: false
+    weave-trace.install: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: does not install with Lens disabled
+  template: templates/weave-insights-cluster-validation.yaml
+  set:
+    agent-lens.install: false
+    weave-trace.install: false
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: supports normal scheduling overrides without a GCP node pool assumption
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.nodeSelector:
+      wandb.ai/pool: workers
+    global.tolerations:
+    - key: dedicated
+      operator: Equal
+      value: weave
+      effect: NoSchedule
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.nodeSelector
+      value:
+        wandb.ai/pool: workers
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.tolerations
+      value:
+      - key: dedicated
+        operator: Equal
+        value: weave
+        effect: NoSchedule
+- it: supports explicit per-job resource overrides
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    weave-insights-cluster.cronJobs.weave-insights-cluster.containers.sweep.resources.requests.memory: 1Gi
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources.requests.memory
+      value: 1Gi
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources.requests.cpu
+      value: 250m
+- it: allows Python Kafka auth through existing references
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    weave-insights-cluster.env.KAFKA_CLIENT_USER:
+      valueFrom:
+        configMapKeyRef:
+          name: customer-a-kafka-configmap
+          key: KAFKA_CLIENT_USER
+    weave-insights-cluster.env.KAFKA_CLIENT_PASSWORD:
+      valueFrom:
+        secretKeyRef:
+          name: existing-kafka
+          key: password
+  asserts:
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_USER
+        valueFrom:
+          configMapKeyRef:
+            name: customer-a-kafka-configmap
+            key: KAFKA_CLIENT_USER
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: existing-kafka
+            key: password
+- it: keeps the producer allocation without scaling for no size
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.size: ''
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+          ephemeral-storage: 512Mi
+        limits:
+          cpu: 500m
+          memory: 2Gi
+- it: keeps the producer allocation without scaling for testing
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.size: testing
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+          ephemeral-storage: 512Mi
+        limits:
+          cpu: 500m
+          memory: 2Gi
+- it: keeps the producer allocation without scaling for small
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.size: small
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+          ephemeral-storage: 512Mi
+        limits:
+          cpu: 500m
+          memory: 2Gi
+- it: keeps the producer allocation without scaling for medium
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.size: medium
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+          ephemeral-storage: 512Mi
+        limits:
+          cpu: 500m
+          memory: 2Gi
+- it: keeps the producer allocation without scaling for large
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.size: large
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+          ephemeral-storage: 512Mi
+        limits:
+          cpu: 500m
+          memory: 2Gi
+- it: keeps the producer allocation without scaling for xlarge
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.size: xlarge
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+          ephemeral-storage: 512Mi
+        limits:
+          cpu: 500m
+          memory: 2Gi
+- it: keeps the producer allocation without scaling for xxlarge
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.size: xxlarge
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+          ephemeral-storage: 512Mi
+        limits:
+          cpu: 500m
+          memory: 2Gi
+- it: keeps the producer allocation without scaling for custom
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.size: custom
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+          ephemeral-storage: 512Mi
+        limits:
+          cpu: 500m
+          memory: 2Gi
+- it: does not create deployment for the sweep
+  template: charts/weave-insights-cluster/templates/deployment.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: does not create service for the sweep
+  template: charts/weave-insights-cluster/templates/service.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: does not create hpa for the sweep
+  template: charts/weave-insights-cluster/templates/hpa.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: does not create pdb for the sweep
+  template: charts/weave-insights-cluster/templates/pdb.yaml
+  asserts:
+  - hasDocuments:
+      count: 0
+- it: preserves OLAP connection references and nondefault database
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.weaveTrace.clickhouseSource: olap
+    global.olap.weaveTrace.enabled: true
+    global.olap.weaveTrace.host: clickhouse.example
+    global.olap.weaveTrace.database: tenant_traces
+    global.olap.weaveTrace.user:
+      valueFrom:
+        secretKeyRef:
+          name: trace-db
+          key: username
+    global.olap.weaveTrace.password:
+      valueFrom:
+        secretKeyRef:
+          name: trace-db
+          key: password
+  asserts:
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: WF_CLICKHOUSE_HOST
+        value: clickhouse.example
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: WF_CLICKHOUSE_DATABASE
+        value: tenant_traces
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: WF_CLICKHOUSE_USER
+        valueFrom:
+          secretKeyRef:
+            name: trace-db
+            key: username
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: WF_CLICKHOUSE_PASS
+        valueFrom:
+          secretKeyRef:
+            name: trace-db
+            key: password
+- it: uses Redis connection Secret fields when the installation configures one
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.redis.fromSecret: redis-connection
+  asserts:
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: REDIS_HOST
+        value: ''
+        valueFrom:
+          secretKeyRef:
+            name: redis-connection
+            key: host
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: REDIS_PORT
+        value: ''
+        valueFrom:
+          secretKeyRef:
+            name: redis-connection
+            key: port
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: REDIS_PASSWORD
+        value: ''
+        valueFrom:
+          secretKeyRef:
+            name: redis-connection
+            key: password
+            optional: true
+- it: uses the same Azure workload identity and pod label as Trace
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.defaultBucket.provider: az
+    global.defaultBucket.name: account
+    global.defaultBucket.path: container
+    global.weave-trace.fileStorage.useDefaultBucket: true
+    global.azureStorageIdentity.tenantId: tenant-id
+    global.azureStorageIdentity.clientId: client-id
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.template.spec.serviceAccountName
+      value: wandb-bucket-access
+  - equal:
+      path: spec.jobTemplate.spec.template.metadata.labels["azure.workload.identity/use"]
+      value: 'true'
+- it: mounts the existing custom CA source
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    global.caCertsConfigMap: customer-cas
+  asserts:
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.volumes
+      content:
+        name: wandb-ca-certs-user
+        configMap:
+          name: customer-cas
+          optional: true

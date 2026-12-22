@@ -1,0 +1,159 @@
+suite: CronJob execution bounds
+templates:
+- cronjob.yaml
+set:
+  cronJobs.example.schedule: 0 6 * * *
+  cronJobs.example.containers.sweep.args:
+  - run
+tests:
+- it: leaves omitted execution bounds to Kubernetes
+  asserts:
+  - notExists:
+      path: spec.jobTemplate.spec.backoffLimit
+  - notExists:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+  - notExists:
+      path: spec.successfulJobsHistoryLimit
+  - notExists:
+      path: spec.failedJobsHistoryLimit
+  - notExists:
+      path: spec.startingDeadlineSeconds
+  - notExists:
+      path: spec.jobTemplate.spec.ttlSecondsAfterFinished
+- it: preserves explicit zero retries
+  set:
+    cronJobs.example.backoffLimit: 0
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.backoffLimit
+      value: 0
+- it: renders positive retry and deadline bounds
+  set:
+    cronJobs.example.backoffLimit: 2
+    cronJobs.example.activeDeadlineSeconds: 900
+  asserts:
+  - equal:
+      path: spec.jobTemplate.spec.backoffLimit
+      value: 2
+  - equal:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+      value: 900
+- it: preserves null as an omitted retry bound
+  set:
+    cronJobs.example.backoffLimit: null
+  asserts:
+  - notExists:
+      path: spec.jobTemplate.spec.backoffLimit
+- it: preserves null for each lifecycle field
+  set:
+    cronJobs.example.successfulJobsHistoryLimit: null
+    cronJobs.example.failedJobsHistoryLimit: null
+    cronJobs.example.startingDeadlineSeconds: null
+    cronJobs.example.ttlSecondsAfterFinished: null
+    cronJobs.example.backoffLimit: null
+    cronJobs.example.activeDeadlineSeconds: null
+  asserts:
+  - notExists:
+      path: spec.successfulJobsHistoryLimit
+  - notExists:
+      path: spec.failedJobsHistoryLimit
+  - notExists:
+      path: spec.startingDeadlineSeconds
+  - notExists:
+      path: spec.jobTemplate.spec.ttlSecondsAfterFinished
+  - notExists:
+      path: spec.jobTemplate.spec.backoffLimit
+  - notExists:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+- it: preserves empty string for each lifecycle field
+  set:
+    cronJobs.example.successfulJobsHistoryLimit: ''
+    cronJobs.example.failedJobsHistoryLimit: ''
+    cronJobs.example.startingDeadlineSeconds: ''
+    cronJobs.example.ttlSecondsAfterFinished: ''
+    cronJobs.example.backoffLimit: ''
+    cronJobs.example.activeDeadlineSeconds: ''
+  asserts:
+  - notExists:
+      path: spec.successfulJobsHistoryLimit
+  - notExists:
+      path: spec.failedJobsHistoryLimit
+  - notExists:
+      path: spec.startingDeadlineSeconds
+  - notExists:
+      path: spec.jobTemplate.spec.ttlSecondsAfterFinished
+  - notExists:
+      path: spec.jobTemplate.spec.backoffLimit
+  - notExists:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+- it: preserves zero for each lifecycle field
+  set:
+    cronJobs.example.successfulJobsHistoryLimit: 0
+    cronJobs.example.failedJobsHistoryLimit: 0
+    cronJobs.example.startingDeadlineSeconds: 0
+    cronJobs.example.ttlSecondsAfterFinished: 0
+    cronJobs.example.backoffLimit: 0
+    cronJobs.example.activeDeadlineSeconds: 0
+  asserts:
+  - equal:
+      path: spec.successfulJobsHistoryLimit
+      value: 0
+  - equal:
+      path: spec.failedJobsHistoryLimit
+      value: 0
+  - equal:
+      path: spec.startingDeadlineSeconds
+      value: 0
+  - equal:
+      path: spec.jobTemplate.spec.ttlSecondsAfterFinished
+      value: 0
+  - equal:
+      path: spec.jobTemplate.spec.backoffLimit
+      value: 0
+  - equal:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+      value: 0
+- it: preserves positive for each lifecycle field
+  set:
+    cronJobs.example.successfulJobsHistoryLimit: 2
+    cronJobs.example.failedJobsHistoryLimit: 2
+    cronJobs.example.startingDeadlineSeconds: 2
+    cronJobs.example.ttlSecondsAfterFinished: 2
+    cronJobs.example.backoffLimit: 2
+    cronJobs.example.activeDeadlineSeconds: 2
+  asserts:
+  - equal:
+      path: spec.successfulJobsHistoryLimit
+      value: 2
+  - equal:
+      path: spec.failedJobsHistoryLimit
+      value: 2
+  - equal:
+      path: spec.startingDeadlineSeconds
+      value: 2
+  - equal:
+      path: spec.jobTemplate.spec.ttlSecondsAfterFinished
+      value: 2
+  - equal:
+      path: spec.jobTemplate.spec.backoffLimit
+      value: 2
+  - equal:
+      path: spec.jobTemplate.spec.activeDeadlineSeconds
+      value: 2
+- it: omits an unspecified timezone
+  asserts:
+  - notExists:
+      path: spec.timeZone
+- it: forwards an explicit timezone
+  set:
+    cronJobs.example.timeZone: America/Los_Angeles
+  asserts:
+  - equal:
+      path: spec.timeZone
+      value: America/Los_Angeles
+- it: omits an explicitly empty timezone
+  set:
+    cronJobs.example.timeZone: ''
+  asserts:
+  - notExists:
+      path: spec.timeZone

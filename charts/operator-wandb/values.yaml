@@ -4251,6 +4251,73 @@ weave-insights-worker:
           minReplicas: 2
           maxReplicas: 20
 
+# Scheduled clustering admission; activate only after the cluster worker is available.
+weave-insights-cluster:
+  # Omit install to follow agent-lens.install; only false is supported.
+  kind: CronJob
+  image:
+    repository: wandb/weave-trace
+    tag: ""
+    digest: ""
+  globalOptOut:
+    env: true
+  serviceAccount:
+    useWeaveTraceIdentity: true
+  podLabels:
+    azure.workload.identity/use: '{{ include `wandb.weaveTraceUsesAzureWorkloadIdentity` . }}'
+  azureStorageUseSharedServiceAccount: '{{ include `wandb.weaveTraceUsesAzureWorkloadIdentity` . }}'
+  envFrom:
+    "{{ .Release.Name }}-global-secret": secretRef
+    "{{ .Release.Name }}-weave-trace-configmap": configMapRef
+    "{{ .Release.Name }}-redis-configmap": configMapRef
+  env:
+    WANDB_INTERNAL_SERVICE_TOKEN:
+      valueFrom:
+        secretKeyRef:
+          name: weave-worker-auth
+          key: key
+          optional: true
+    WEAVE_INSIGHTS_CLUSTER_JOB_NAME:
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+  envTpls:
+    - '{{ include "wandb.weaveInsightsClusterEnvs" . }}'
+    - '{{ include "wandb.sslCertEnvs" . }}'
+  service:
+    enabled: false
+  podDisruptionBudget:
+    enabled: false
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+      ephemeral-storage: 512Mi
+    limits:
+      cpu: 500m
+      memory: 2Gi
+  cronJobs:
+    weave-insights-cluster:
+      schedule: "0 7,19 * * *"
+      timeZone: America/Los_Angeles
+      suspend: true
+      concurrencyPolicy: Forbid
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      successfulJobsHistoryLimit: 1
+      failedJobsHistoryLimit: 1
+      restartPolicy: Never
+      containers:
+        sweep:
+          args: [python, -m, src.workers.insights_cluster]
+          volumeMounts:
+            - name: temp-dir
+              mountPath: /tmp/
+      volumes:
+        - name: temp-dir
+          emptyDir: {}
+
 ## MCP Server -- Model Context Protocol server for AI agent access to W&B data.
 ## The server-owned profile contract is the only supported way to select tools,
 ## access, workload limits, admission, and deadlines. The chart resolves `auto`
