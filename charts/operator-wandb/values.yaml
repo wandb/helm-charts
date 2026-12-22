@@ -4251,6 +4251,70 @@ weave-insights-worker:
           minReplicas: 2
           maxReplicas: 20
 
+# Clusters stored Insights vectors and names the results through chat inference.
+weave-insights-cluster-worker:
+  # Omit install to follow agent-lens.install; only false is supported.
+  image:
+    repository: wandb/weave-trace
+    tag: ""
+    digest: ""
+  omitNullResourceQuantities: true
+  globalOptOut:
+    env: true
+  serviceAccount:
+    useWeaveTraceIdentity: true
+  podLabels:
+    azure.workload.identity/use: '{{ include `wandb.weaveTraceUsesAzureWorkloadIdentity` . }}'
+  azureStorageUseSharedServiceAccount: '{{ include `wandb.weaveTraceUsesAzureWorkloadIdentity` . }}'
+  envFrom:
+    "{{ .Release.Name }}-global-secret": secretRef
+    "{{ .Release.Name }}-weave-trace-configmap": configMapRef
+    "{{ .Release.Name }}-redis-configmap": configMapRef
+  # Supply SERVERLESS_INFERENCE_* in env for cluster naming.
+  env:
+    WANDB_INTERNAL_SERVICE_TOKEN:
+      valueFrom:
+        secretKeyRef:
+          name: weave-worker-auth
+          key: key
+  envTpls:
+    - '{{ include "wandb.weaveInsightsClusterWorkerEnvs" . }}'
+    - '{{ include "wandb.sslCertEnvs" . }}'
+  replicaCount: 1
+  strategy:
+    type: Recreate
+  terminationGracePeriodSeconds: 30
+  containers:
+    weave-insights-cluster-worker:
+      args: [python, -m, src.workers.insights_cluster.worker]
+      volumeMounts:
+        - name: temp-dir
+          mountPath: /tmp/
+        - name: weave-trace-internal-jwt
+          mountPath: /tmp/weave-trace/internal-jwt
+  volumes:
+    - name: temp-dir
+      emptyDir: {}
+    - name: weave-trace-internal-jwt
+      projected:
+        sources:
+          - serviceAccountToken:
+              audience: internal-service
+              path: token
+              expirationSeconds: 600
+  service:
+    enabled: false
+  podDisruptionBudget:
+    enabled: false
+  resources:
+    requests:
+      cpu: "1"
+      memory: 8Gi
+      ephemeral-storage: 1Gi
+    limits:
+      cpu: "2"
+      memory: 32Gi
+
 # Scheduled clustering admission; activate only after the cluster worker is available.
 weave-insights-cluster:
   # Omit install to follow agent-lens.install; only false is supported.

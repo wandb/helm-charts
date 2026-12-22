@@ -13,7 +13,8 @@ SOURCES = [f"# Source: operator-wandb/charts/{service}/" for service in ("agent-
 
 def render(*settings: str, values_file: Path | None = None, exclude_cluster: bool = True) -> subprocess.CompletedProcess[str]:
     command = ["helm", "template", "customer-a", str(CHART), "--namespace", "default",
-               "--set", "weave-insights-worker.install=false"]
+               "--set", "weave-insights-worker.install=false",
+               "--set", "weave-insights-cluster-worker.install=false"]
     if exclude_cluster:
         command.extend(["--set", "weave-insights-cluster.install=false"])
     if values_file is not None:
@@ -376,6 +377,7 @@ print("Lens omits unresolved null limits while preserving inherited requests")
 insights_source = "# Source: operator-wandb/charts/weave-insights-worker/"
 insights_env = "weave-insights-worker.env."
 insights_settings = (
+    "weave-insights-cluster-worker.install=false",
     "weave-insights-cluster.install=false",
     "agent-lens.install=true",
     "agent-pulse.install=false",
@@ -468,3 +470,54 @@ for enabled in ("true", "false"):
     assert result.returncode != 0, "a local opt-in must not bypass Lens enrollment"
     assert "must be false" in result.stderr, result.stderr
 print("Clustering CronJob enrollment, opt-out and non-Deployment packaging passed")
+
+
+# Clustering consumer: exercise dependency selection and endpoint completeness.
+cluster_worker_settings = (
+    "agent-lens.install=true", "agent-pulse.install=false",
+    "agent-pulse-tag-scoring-worker.install=false", "weave-insights-worker.install=false",
+    "weave-insights-cluster.install=false", "weave-trace.install=true",
+    "weave-insights-cluster-worker.image.tag=test-release",
+)
+cluster_worker_source = "# Source: operator-wandb/charts/weave-insights-cluster-worker/"
+cluster_worker_env = "weave-insights-cluster-worker.env.SERVERLESS_INFERENCE_BASE_URL"
+
+
+def render_cluster_worker(*settings):
+    command = ["helm", "template", "customer-a", str(CHART)]
+    for setting in (*cluster_worker_settings, *settings):
+        command.extend(["--set", setting])
+    return subprocess.run(command, text=True, capture_output=True)
+
+
+endpoint = cluster_worker_env + "=https://inference.example/v1"
+result = render_cluster_worker(endpoint)
+assert result.returncode == 0, result.stderr
+assert cluster_worker_source + "templates/deployment.yaml" in result.stdout
+for template in ("service.yaml", "hpa.yaml", "serviceaccount.yaml", "cronjob.yaml"):
+    assert cluster_worker_source + "templates/" + template not in result.stdout, template
+for off in ("agent-lens.install=false", "weave-insights-cluster-worker.install=false"):
+    result = render_cluster_worker(endpoint, off, "weave-trace.install=false")
+    assert result.returncode == 0, result.stderr
+    assert cluster_worker_source not in result.stdout
+for master in ("true", "false"):
+    result = render_cluster_worker(endpoint, "agent-lens.install=" + master,
+                                  "weave-insights-cluster-worker.install=true")
+    assert result.returncode != 0 and "must be false" in result.stderr, result.stderr
+for value in ((), ("=",), ("=   ",), ("=true",),
+              (".valueFrom.secretKeyRef.name=endpoint",),
+              (".valueFrom.secretKeyRef.key=url",),
+              (".valueFrom.secretKeyRef.name=endpoint", ".valueFrom.secretKeyRef.key=url",
+               ".valueFrom.secretKeyRef.optional=true"),
+              (".valueFrom.secretKeyRef.name=   ", ".valueFrom.secretKeyRef.key=url")):
+    result = render_cluster_worker(*(cluster_worker_env + suffix for suffix in value))
+    assert result.returncode != 0 and "SERVERLESS_INFERENCE_BASE_URL" in result.stderr, result.stderr
+result = render_cluster_worker(cluster_worker_env + ".valueFrom.secretKeyRef.name=endpoint",
+                               cluster_worker_env + ".valueFrom.secretKeyRef.key=url")
+assert result.returncode == 0, result.stderr
+for setting, error in (("weave-insights-cluster-worker.image.tag=", "image.tag"),
+                       ("weave-trace.install=false", "requires weave-trace.install"),
+                       ("weave-insights-cluster-worker.containers.weave-insights-cluster-worker.env.SERVERLESS_INFERENCE_BASE_URL=https://override.example", "env only")):
+    result = render_cluster_worker(endpoint, setting)
+    assert result.returncode != 0 and error in result.stderr, result.stderr
+print("Clustering worker enrollment, explicit chat endpoint and shared identity checks passed")

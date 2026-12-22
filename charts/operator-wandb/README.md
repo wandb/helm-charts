@@ -1013,3 +1013,17 @@ default. Once the clustering worker and Insights schemas are ready, set
 It queues clustering runs without calling inference or embeddings. Configure
 schedule, timezone and job limits under the same
 `cronJobs.weave-insights-cluster` key.
+
+## Insights clustering worker
+
+`weave-insights-cluster-worker` follows `agent-lens.install`; set its `install: false`
+to opt out. It uses Trace's release image, identity, ClickHouse and Kafka settings,
+plus Redis. Supply an explicit image tag/digest and `env.SERVERLESS_INFERENCE_BASE_URL`
+(literal or required Secret reference), with the matching inference model and
+credentials for cluster naming. Kafka authentication uses the same explicit env
+configuration as the Insights worker.
+
+It runs one replica with `Recreate` updates, initially requesting 1 CPU/8 GiB and
+limited to 2 CPUs/32 GiB. Resource overrides use the standard chart settings.
+Prepare the existing schemas and deploy this worker before unsuspending the
+clustering CronJob. It clusters stored vectors without calling an embedding server.
