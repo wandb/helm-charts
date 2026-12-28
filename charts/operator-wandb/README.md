@@ -340,12 +340,17 @@ mcp-server:
   install: true
   image:
     repository: wandb/mcp-server
-    tag: "0.4.0"
+    tag: "0.4.0" # Managed Spec pins the Dedicated fleet version over this
     # For an immutable release, set this to sha256: followed by 64 lowercase
     # hexadecimal characters.
     digest: ""
   tools:
-    profile: auto # auto | models-only | models-weave
+    profile: auto # auto | models-only | models-weave | models-weave-agents
+    extensions: [] # no additive extensions approved for Dedicated
+    aria:
+      baseUrl: "" # required by, and only with, the aria extension
+    agentLens:
+      baseUrl: "" # required by, and only with, the agent-lens extension
   accessMode: read-write # read-write | read-only
   traceBackend:
     mode: auto # auto | disabled
@@ -355,20 +360,60 @@ mcp-server:
   observability:
     provider: none # none | datadog-agent | otel
     privacy: standard # off | standard | strict
+    datadog: # empty fields inherit legacy labels, then chart defaults
+      service: ""
+      env: ""
+      deploymentType: ""
   resources: {}
 ```
 
 `tools.profile=auto` resolves during chart rendering to `models-only` when no
 trace backend is available and `models-weave` otherwise. The pod always receives
-the resolved profile, never `auto`. In v0.4 these correspond to exact 17/22
-read-write tool manifests (15/20 in read-only mode). Agent, ARIA, and raw GraphQL
-profiles cannot be enabled through this chart.
+the resolved profile, never `auto`. The exact tool set behind each profile is
+owned by the pinned MCP image and published in its release note, not by the
+chart.
 
-For the v0.4 transition, the existing Managed Spec
-`datadog.enabled/mode/env/service/deploymentType` and `privacy.logLevel` fields
-remain as a narrow, validated compatibility bridge. They cannot enable direct
-forwarding, inject credentials, or override a conflicting non-default typed
-provider. New configurations should use `observability` only.
+### Enabling Weave Agents on Dedicated
+
+Adding a trace backend alone never enables Agents. Set the profile explicitly
+and keep the installation's existing access mode. The example below uses
+read-only access.
+
+Use MCP 0.4.7 or later. The 0.4.6.1 packaging fix still runs 0.4.6. Verify
+the image is available before upgrading. If you pin a digest, verify the
+runtime in that image independently because the digest overrides the tag.
+With bundled traces, the chart derives the trace URL from `global.host`.
+An explicit `traceBackend.url` takes precedence.
+
+```yaml
+mcp-server:
+  install: true
+  image:
+    tag: "0.4.7"
+  tools:
+    profile: models-weave-agents
+    extensions: []
+  accessMode: read-only
+```
+
+Check `tools/list` for `list_weave_agents_tool` and run an authorized read
+against the configured trace backend. Read-only mode removes write tools.
+Return the profile to `auto` before rolling back to an older image.
+Keep `tools.extensions` empty. ARIA, Agent Lens and raw GraphQL remain
+unavailable on Dedicated. The chart rejects their endpoints in generic
+environment settings.
+
+### Datadog labels
+
+Set Datadog labels under `observability.datadog`. For each empty field, the chart
+uses the matching legacy `datadog.*` value. When both are empty, `service`
+defaults to `wandb-mcp-server-onprem`, `env` to `production`, and `deploymentType`
+to `self-managed`. Conflicting typed and legacy values fail validation.
+The legacy labels, `datadog.enabled`, `datadog.mode`, and `privacy.logLevel`
+remain available for Managed Spec compatibility. They cannot enable direct
+forwarding, inject credentials, or override a conflicting non-default provider.
+
+### Runtime and scheduling
 
 The server-owned `dedicated` workload profile controls limits, admission,
 deadlines, sessions, and worker policy. Low-level environment overrides and
