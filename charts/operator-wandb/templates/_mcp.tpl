@@ -227,11 +227,10 @@ the port through JSON to preserve its Helm type.
 {{- end -}}
 
 {{/*
-  Dedicated product surface for tool selection. Both lists mirror the server's
-  runtime contract (`tool_groups.*.managed_workloads` for `dedicated`); a group
-  the contract does not approve for Dedicated must not be selectable here, or
-  the server refuses to start. Approving a new base profile or extension for
-  Dedicated is a contract change first and a one-line edit here second.
+  The server rejects groups outside its Dedicated contract at startup.
+  Keep these allowlists in sync with that contract and the chart schema.
+  The separate list of known extensions lets validation distinguish a typo
+  from a real extension that Dedicated cannot run.
 */}}
 {{- define "wandb.mcpDedicatedToolProfiles" -}}
 {{- list "auto" "models-only" "models-weave" "models-weave-agents" | toJson -}}
@@ -256,7 +255,7 @@ the port through JSON to preserve its Helm type.
   {{- $names | uniq | sortAlpha | join "," -}}
 {{- end -}}
 
-{{/* Resolve the chart-only `auto` selector to a server-owned exact profile. */}}
+{{/* Adding a trace backend enables Weave in auto mode. Agents always require an explicit choice. */}}
 {{- define "wandb.resolveMcpToolProfile" -}}
   {{- if eq .profile "auto" -}}
     {{- ternary "models-weave" "models-only" .hasTraceBackend -}}
@@ -443,6 +442,7 @@ Resolves:
   value: "dedicated"
 - name: MCP_CAPACITY_CLASS
   value: {{ include "wandb.resolveMcpCapacityClass" . | trim | quote }}
+  {{- /* Only an explicit override belongs in the pod. Each image supplies its own default. */ -}}
   {{- $uvicorn := index .Values "uvicorn" | default dict -}}
   {{- if hasKey $uvicorn "limitConcurrency" }}
 - name: UVICORN_LIMIT_CONCURRENCY
