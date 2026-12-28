@@ -247,4 +247,6 @@ kubectl scale --replicas=1 deployment -n wandb wandb-controller-manager
 
 ## Contributing
 
-After testing your changes locally, submit a pull request with your modifications. Ensure your commits are well-documented, and your PR includes a summary of the changes and any testing performed.
+Only repository collaborators can open pull requests. Report bugs or suggest changes through [GitHub Issues](https://github.com/wandb/helm-charts/issues).
+
+When reporting a chart issue, include a summary of your changes and any testing performed.
