@@ -6,7 +6,7 @@
 {{- $mcp := deepCopy (index .Values "mcp-server" | default dict) -}}
 {{- if index $mcp "install" -}}
   {{- $mcpTplContext := deepCopy (index .Subcharts "mcp-server") -}}
-  {{/* Uvicorn counts the incoming connection before comparing against the limit. */}}
+  {{/* Uvicorn counts the arriving connection. A limit of 1 would reject every request, including probes. */}}
   {{- $uvicorn := index $mcp "uvicorn" | default dict -}}
   {{- if hasKey $uvicorn "limitConcurrency" -}}
     {{- $limit := index $uvicorn "limitConcurrency" | toString -}}
@@ -253,7 +253,10 @@
   {{- if and $resolvedHasWeave (not $hasTraceBackend) -}}
     {{- fail (printf "mcp-server.tools.profile=%s requires global.weave-trace.enabled=true or traceBackend.url" $resolvedToolProfile) -}}
   {{- end -}}
-  {{/* A digest takes precedence over the tag. X.Y.Z.N images retain X.Y.Z's runtime. */}}
+  {{/*
+    A digest overrides the tag, so the installer must verify that image independently.
+    For tags, compare only the runtime version. A packaging fix like 0.4.6.1 still runs 0.4.6.
+  */}}
   {{- if and $resolvedHasAgents (empty (index $image "digest")) -}}
     {{- $tag := index $image "tag" | toString -}}
     {{- $version := regexFind "^v?[0-9]+[.][0-9]+[.][0-9]+" $tag -}}
