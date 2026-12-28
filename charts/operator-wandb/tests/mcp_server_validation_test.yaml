@@ -6,6 +6,39 @@ release:
   namespace: wandb-system
 
 tests:
+  - it: rejects a threshold that would refuse every incoming connection
+    set:
+      mcp-server.install: true
+      mcp-server.uvicorn.limitConcurrency: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "/mcp-server/uvicorn/limitConcurrency': minimum"
+
+  - it: rejects HTTP admission above the supported threshold
+    set:
+      mcp-server.install: true
+      mcp-server.uvicorn.limitConcurrency: 1001
+    asserts:
+      - failedTemplate:
+          errorPattern: "/mcp-server/uvicorn/limitConcurrency': maximum"
+
+  - it: rejects a string instead of interpreting it as process arguments
+    set:
+      mcp-server.install: true
+      mcp-server.uvicorn.limitConcurrency: "1000"
+    asserts:
+      - failedTemplate:
+          errorPattern: "/mcp-server/uvicorn/limitConcurrency': got string, want integer"
+
+  - it: rejects a raw HTTP limit even with a typed override
+    set:
+      mcp-server.install: true
+      mcp-server.uvicorn.limitConcurrency: 128
+      mcp-server.extraEnv.UVICORN_LIMIT_CONCURRENCY: "1000"
+    asserts:
+      - failedTemplate:
+          errorMessage: mcp-server.extraEnv cannot set release-controlled MCP variable UVICORN_LIMIT_CONCURRENCY
+
   - it: ignores MCP validation when MCP is disabled
     set:
       mcp-server.install: false

@@ -376,16 +376,40 @@ opaque `envFrom` sources are rejected. MCP uses the internal ClusterIP for W&B
 API calls while `global.host` remains the public URL for user-facing links. It
 runs as one steady-state pod without HPA/VPA/KEDA, Kubernetes RBAC, or a mounted
 service-account token. Rolling updates retain `maxSurge: 1` for availability,
-so two independent process budgets can briefly overlap. Liveness uses
-`/mcp/livez`; readiness and the Helm health hook use `/mcp/health` so saturation
-does not restart a healthy process. Component-specific `nodeSelector`, `tolerations`, `affinity`, and
-`topologySpreadConstraints` remain supported scheduling controls.
+so two independent process budgets can briefly overlap. You can set
+`nodeSelector`, `tolerations`, `affinity`, and `topologySpreadConstraints`
+on the MCP component.
 
-Capacity follows `global.size`: `default`, `testing`, and `small` select `small`;
-`medium` selects `medium`; `large`, `xlarge`, and `xxlarge` select `large`.
-These select server concurrency budgets, not CPU or memory requests. Resource
-settings remain explicit deployment controls; changing capacity does not resize
-the pod. The numeric defaults stay unchanged pending the release benchmarks.
+### HTTP concurrency and health probes
+
+Uvicorn decides whether to accept an HTTP request before MCP can run a tool
+or answer a probe. Idle keep-alive connections count toward the limit.
+For example, with a limit of 32 and 31 idle connections, a new probe on
+its own connection can receive HTTP 503 even if no tools are running.
+This affects both the liveness probe (`/mcp/livez`) and the readiness probe
+and Helm health hook (`/mcp/health`).
+
+To override the image default, set `mcp-server.uvicorn.limitConcurrency` to
+an integer from 2 through 1000. A limit of 1 would reject the first connection.
+This setting leaves the worker count and tool execution budgets unchanged.
+The example below assumes MCP is already installed.
+
+```yaml
+mcp-server:
+  uvicorn:
+    limitConcurrency: 128
+```
+
+Choose a limit based on observed connections and headroom for probes. Test
+keep-alives and real requests together while monitoring HTTP 503s, memory,
+file descriptors and backend latency. Remove the override to roll back.
+
+### Capacity and pod settings
+
+Capacity follows `global.size`. The `default`, `testing`, and `small` sizes select
+`small`. The `medium` size selects `medium`. The `large`, `xlarge`, and `xxlarge`
+sizes select `large`. Capacity sets the server's tool concurrency budgets.
+CPU and memory requests stay under `mcp-server.resources`.
 
 MCP uses its own ServiceAccount and disables automatic token mounting on both
 the account and Pod. Shared Weave/Azure identity selectors are rejected. Generic
