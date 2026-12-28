@@ -377,6 +377,7 @@ Resolves:
   value: "dedicated"
 - name: MCP_CAPACITY_CLASS
   value: {{ include "wandb.resolveMcpCapacityClass" . | trim | quote }}
+  {{- /* Only an explicit override belongs in the pod. Each image supplies its own default. */ -}}
   {{- $uvicorn := index .Values "uvicorn" | default dict -}}
   {{- if hasKey $uvicorn "limitConcurrency" }}
 - name: UVICORN_LIMIT_CONCURRENCY
