@@ -72,6 +72,13 @@ other workers and subsequent re-enablement. This chart configures operator-v1;
 Operator v2 requires a separate application in the server manifest in
 `wandb/core/onprem/server-manifest`.
 
+## Upgrading to 0.45.18
+
+The API or Glue migration init container sets `MIGRATE_LIGHT_RUNS_DB` to
+the metadata database connection. Server images with Light Runs migration
+support apply that schema after the metadata schema. Older server images
+ignore this setting.
+
 ## Upgrading to 0.45.0
 
 ### Legacy settings migration for on-prem installations using operator-v1
