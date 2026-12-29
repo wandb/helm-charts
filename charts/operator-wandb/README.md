@@ -74,10 +74,10 @@ Operator v2 requires a separate application in the server manifest in
 
 ## Upgrading to 0.45.18
 
-The API or Glue migration init container sets `MIGRATE_LIGHT_RUNS_DB` to
-the metadata database connection. Server images with Light Runs migration
-support apply that schema after the metadata schema. Older server images
-ignore this setting.
+The API or Glue migration init container sets `MIGRATE_LIGHT_RUNS_DB_V2`
+to the metadata database connection. Server images that recognize this key
+run Light Runs migrations after metadata migrations. An explicit Light Runs
+connection takes precedence. Older images ignore the new key.
 
 ## Upgrading to 0.45.0
 
