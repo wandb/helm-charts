@@ -26,7 +26,7 @@ def render(*settings: str, values_file: Path | None = None, exclude_cluster: boo
     return subprocess.run(command, text=True, capture_output=True)
 
 
-# Keep the documented opt-outs authoritative, without render() disabling Insights.
+# Keep the documented opt-outs authoritative, without render() disabling workloads.
 readme = (CHART / "README.md").read_text()
 external_trace_section = readme.split("For an external Trace service,", 1)[1]
 external_trace_example = re.search(r"```yaml\n(.*?)```", external_trace_section, re.DOTALL)
@@ -45,11 +45,12 @@ assert result.returncode == 0, result.stderr
 assert SOURCES[0] + "templates/deployment.yaml" in result.stdout
 assert SOURCES[1] not in result.stdout
 assert "# Source: operator-wandb/charts/weave-insights-worker/" not in result.stdout
+assert "# Source: operator-wandb/charts/weave-insights-cluster/" not in result.stdout
 assert re.search(
     r"name: WEAVE_CLIENT_BASE_URL\s+value: https://trace.customer.example/traces",
     result.stdout,
 )
-print("README external Trace example renders Pulse without either worker")
+print("README external Trace example renders Pulse without workers or clustering CronJob")
 
 
 for settings in (

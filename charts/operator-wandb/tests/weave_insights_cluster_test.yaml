@@ -254,9 +254,11 @@ tests:
   - equal:
       path: spec.jobTemplate.spec.template.spec.containers[0].resources.requests.cpu
       value: 250m
-- it: allows Python Kafka auth through existing references
+- it: allows Python Kafka auth through existing bundled broker references
   template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
+    kafka.install: true
+    global.kafka.user: sweep-user
     weave-insights-cluster.env.KAFKA_CLIENT_USER:
       valueFrom:
         configMapKeyRef:
@@ -284,6 +286,36 @@ tests:
           secretKeyRef:
             name: existing-kafka
             key: password
+- it: preserves explicit external Kafka credentials without inheriting blank platform auth
+  template: charts/weave-insights-cluster/templates/cronjob.yaml
+  set:
+    kafka.install: false
+    global.kafka.brokerHost: external-kafka.example
+    weave-insights-cluster.env.KAFKA_CLIENT_USER: external-user
+    weave-insights-cluster.env.KAFKA_CLIENT_PASSWORD:
+      valueFrom:
+        secretKeyRef:
+          name: external-kafka
+          key: password
+  asserts:
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_USER
+        value: external-user
+  - contains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].env
+      content:
+        name: KAFKA_CLIENT_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: external-kafka
+            key: password
+  - notContains:
+      path: spec.jobTemplate.spec.template.spec.containers[0].envFrom
+      content:
+        configMapRef:
+          name: customer-a-kafka-configmap
 - it: keeps the producer allocation without scaling for no size
   template: charts/weave-insights-cluster/templates/cronjob.yaml
   set:
