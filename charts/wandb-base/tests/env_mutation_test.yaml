@@ -1,0 +1,51 @@
+suite: Global environment isolation
+templates:
+  - deployment.yaml
+set:
+  containers:
+    app: {}
+tests:
+  - it: does not mutate global env when merging a second reference
+    set:
+      global.env.TEST_SOURCE:
+        valueFrom:
+          secretKeyRef:
+            name: selected-source
+            key: host
+      global.extraEnv.TEST_SOURCE:
+        valueFrom:
+          fieldRef:
+            fieldPath: status.hostIP
+      envTpls:
+        - '{{ include "wandb-base.env" (dict "env" (dict "OBSERVED_GLOBAL" .Values.global.env.TEST_SOURCE)) }}'
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OBSERVED_GLOBAL
+            valueFrom:
+              secretKeyRef:
+                name: selected-source
+                key: host
+  - it: does not mutate global extraEnv when applying sizing env
+    set:
+      global.extraEnv.TEST_SOURCE:
+        valueFrom:
+          secretKeyRef:
+            name: extra-source
+            key: host
+      sizing.default.env.TEST_SOURCE:
+        valueFrom:
+          fieldRef:
+            fieldPath: status.hostIP
+      envTpls:
+        - '{{ include "wandb-base.env" (dict "env" (dict "OBSERVED_EXTRA" .Values.global.extraEnv.TEST_SOURCE)) }}'
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OBSERVED_EXTRA
+            valueFrom:
+              secretKeyRef:
+                name: extra-source
+                key: host

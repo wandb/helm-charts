@@ -75,7 +75,8 @@
       {{- $_ = set $container "image" (coalesce $container.image $.root.Values.image) }}
       {{- $_ = set $container "envFrom" (merge (default (dict) ($container.envFrom)) (default (dict) ($.root.Values.envFrom)) $globalEnvFrom) -}}
       {{- $_ = set $container "envFromTpls" (concat (default list $.root.Values.envFromTpls) (default list $container.envFromTpls)) -}}
-      {{- $_ = set $container "env" (merge (default (dict) ($container.env)) (default (dict) ($.root.Values.env)) $.root.Values.extraEnv $globalEnv $globalExtraEnv) -}}
+      {{/* merge aliases nested source maps; copy globals so siblings see unchanged inputs. */}}
+      {{- $_ = set $container "env" (merge (default (dict) ($container.env)) (default (dict) ($.root.Values.env)) $.root.Values.extraEnv (deepCopy $globalEnv) (deepCopy $globalExtraEnv)) -}}
       {{- $_ = set $container "root" $.root -}}
       {{- if eq $.source "containers" }}
         {{- $sizingInfo := fromYaml (include "wandb-base.sizingInfo" $.root) -}}
