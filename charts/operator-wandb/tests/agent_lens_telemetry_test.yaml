@@ -4,6 +4,7 @@ templates:
   - charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
   - charts/weave-insights-worker/templates/deployment.yaml
   - charts/weave-insights-cluster/templates/cronjob.yaml
+  - charts/weave-insights-cluster-worker/templates/deployment.yaml
 release:
   name: customer-a
   namespace: customer-a
@@ -16,6 +17,7 @@ set:
   weave-insights-worker.env.SERVERLESS_INFERENCE_BASE_URL: https://inference.example/v1
   weave-insights-worker.env.EMBEDDING_BASE_URL: http://embedding:8080/v1
   weave-insights-worker.env.EMBEDDING_MODEL: test-model
+  weave-insights-cluster-worker.env.SERVERLESS_INFERENCE_BASE_URL: https://inference.example/v1
   agent-pulse.image.tag: test-release
   agent-pulse.envFrom.allowed-local-config: configMapRef
   agent-pulse-tag-scoring-worker.image.tag: test-release
@@ -24,6 +26,8 @@ set:
   weave-insights-worker.envFrom.allowed-local-config: configMapRef
   weave-insights-cluster.image.tag: test-release
   weave-insights-cluster.envFrom.allowed-local-config: configMapRef
+  weave-insights-cluster-worker.image.tag: test-release
+  weave-insights-cluster-worker.envFrom.allowed-local-config: configMapRef
 tests:
   - it: preserves false zero and empty shared values for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
@@ -476,6 +480,72 @@ tests:
             name: OTEL_EXPORTER_OTLP_ENDPOINT
           count: 1
           any: true
+  - it: preserves false zero and empty shared values for weave-insights-cluster-worker
+    template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+    set: *falsy_sources
+    asserts: *falsy_deployment_assertions
+  - it: selects whole references and literals without merging sources for weave-insights-cluster-worker
+    template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+    set: *references_sources
+    asserts: *references_deployment_assertions
+  - it: falls back for null globals and omits null-only values for weave-insights-cluster-worker
+    template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+    set: *nulls_sources
+    asserts: *nulls_deployment_assertions
+  - it: honors container telemetry overrides without duplicates for weave-insights-cluster-worker
+    template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+    set:
+      global.env.DD_TRACE_ENABLED: true
+      global.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: global-telemetry
+            key: endpoint
+      weave-insights-cluster-worker.containers.weave-insights-cluster-worker.env.DD_TRACE_ENABLED: false
+      weave-insights-cluster-worker.containers.weave-insights-cluster-worker.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: container-telemetry
+            key: endpoint
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "false"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: container-telemetry
+                key: endpoint
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: global-telemetry
+                key: endpoint
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
   - it: inherits only shared telemetry for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     set: &sharedTelemetry
@@ -880,6 +950,10 @@ tests:
           content:
             name: OTEL_NODE_NAME
           any: true
+  - it: inherits only shared telemetry for weave-insights-cluster-worker
+    template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+    set: *sharedTelemetry
+    asserts: *inheritDeployment
   - it: preserves explicit telemetry overrides for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     set:
@@ -1096,6 +1170,60 @@ tests:
             name: OTEL_RESOURCE_ATTRIBUTES
           count: 1
           any: true
+  - it: preserves explicit telemetry overrides for weave-insights-cluster-worker
+    template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+    set:
+      <<: *sharedTelemetry
+      weave-insights-cluster-worker.env.DD_ENV: service-environment
+      weave-insights-cluster-worker.extraEnv.OTEL_EXPORTER_OTLP_ENDPOINT: http://service-collector:4317
+      weave-insights-cluster-worker.env.OTEL_RESOURCE_ATTRIBUTES: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: service-environment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: http://service-collector:4317
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+            value: ""
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: "managed-install-qa"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: telemetry-endpoint
+                key: endpoint
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          count: 1
+          any: true
   - it: leaves unconfigured telemetry absent for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     asserts: &absentDeployment
@@ -1138,6 +1266,9 @@ tests:
           content:
             name: OTEL_RESOURCE_ATTRIBUTES
           any: true
+  - it: leaves unconfigured telemetry absent for weave-insights-cluster-worker
+    template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+    asserts: *absentDeployment
   - it: inherits partial telemetry without inventing defaults for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     set:
@@ -1215,6 +1346,26 @@ tests:
           any: true
       - notContains:
           path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          any: true
+  - it: inherits partial telemetry without inventing defaults for weave-insights-cluster-worker
+    template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+    set:
+      global.extraEnv.DD_ENV: managed-install-qa
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: managed-install-qa
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
           content:
             name: OTEL_RESOURCE_ATTRIBUTES
           any: true
@@ -1307,6 +1458,29 @@ tests:
             value: weave-insights-cluster
       - contains:
           path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_VERSION
+            value: local-image-version
+  - it: keeps service identity local for weave-insights-cluster-worker
+    template: charts/weave-insights-cluster-worker/templates/deployment.yaml
+    set:
+      <<: *sharedTelemetry
+      weave-insights-cluster-worker.env.DD_SERVICE: weave-insights-cluster-worker
+      weave-insights-cluster-worker.env.OTEL_SERVICE_NAME: weave-insights-cluster-worker
+      weave-insights-cluster-worker.env.DD_VERSION: local-image-version
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_SERVICE
+            value: weave-insights-cluster-worker
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_SERVICE_NAME
+            value: weave-insights-cluster-worker
+      - contains:
+          path: spec.template.spec.containers[0].env
           content:
             name: DD_VERSION
             value: local-image-version
