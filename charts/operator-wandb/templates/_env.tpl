@@ -1,3 +1,17 @@
+{{/* Lens workloads inherit shared telemetry controls, never service identity or credentials. */}}
+{{- define "wandb.agentLensTelemetryEnvs" -}}
+  {{- $shared := merge (dict) (.Values.global.env | default dict) (.Values.global.extraEnv | default dict) -}}
+  {{- $telemetry := pick $shared
+  "DD_AGENT_HOST" "DD_DOGSTATSD_URL" "DD_ENV"
+  "DD_LOGS_ENABLED" "DD_LOGS_INJECTION" "DD_PROFILING_ENABLED" "DD_SITE"
+  "DD_TRACE_AGENT_HOSTNAME" "DD_TRACE_ENABLED"
+  "DD_TRACE_PROPAGATION_STYLE_EXTRACT" "DD_TRACE_PROPAGATION_STYLE_INJECT"
+  "OTEL_EXPORTER_OTLP_ENDPOINT" "OTEL_EXPORTER_OTLP_PROTOCOL"
+  "OTEL_METRIC_EXPORT_INTERVAL" "OTEL_PROPAGATORS" "OTEL_RESOURCE_ATTRIBUTES"
+  "OTEL_TRACES_SAMPLER" "OTEL_TRACES_SAMPLER_ARG" -}}
+  {{- tpl (include "wandb-base.env" (dict "env" $telemetry)) . -}}
+{{- end -}}
+
 {{- define "wandb.globalEnvFrom" -}}
   {{- range $name, $kind := .Values.global.envFrom }}
 - {{ $kind }}:
