@@ -22,6 +22,313 @@ set:
   weave-insights-worker.image.tag: test-release
   weave-insights-worker.envFrom.allowed-local-config: configMapRef
 tests:
+  - it: preserves false zero and empty shared values for agent-pulse
+    template: charts/agent-pulse/templates/deployment.yaml
+    set: &falsy_sources
+      global.env:
+        DD_TRACE_ENABLED: false
+        OTEL_TRACES_SAMPLER_ARG: 0
+        DD_SITE: ""
+      global.extraEnv:
+        DD_TRACE_ENABLED: true
+        OTEL_TRACES_SAMPLER_ARG: 1
+        DD_SITE: us5.datadoghq.com
+    asserts: &falsy_deployment_assertions
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "false"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_TRACES_SAMPLER_ARG
+            value: "0"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_SITE
+            value: ""
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_TRACES_SAMPLER_ARG
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_SITE
+          count: 1
+          any: true
+  - it: selects whole references and literals without merging sources for agent-pulse
+    template: charts/agent-pulse/templates/deployment.yaml
+    set: &references_sources
+      global.env:
+        DD_AGENT_HOST:
+          valueFrom:
+            secretKeyRef:
+              name: selected-telemetry
+              key: host
+        OTEL_EXPORTER_OTLP_ENDPOINT: http://selected-collector:4317
+      global.extraEnv:
+        DD_AGENT_HOST:
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
+        OTEL_EXPORTER_OTLP_ENDPOINT:
+          valueFrom:
+            secretKeyRef:
+              name: ignored-telemetry
+              key: endpoint
+    asserts: &references_deployment_assertions
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_AGENT_HOST
+            valueFrom:
+              secretKeyRef:
+                name: selected-telemetry
+                key: host
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: "http://selected-collector:4317"
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "DD_AGENT_HOST")].valueFrom.fieldRef
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "OTEL_EXPORTER_OTLP_ENDPOINT")].valueFrom
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_AGENT_HOST
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
+  - it: falls back for null globals and omits null-only values for agent-pulse
+    template: charts/agent-pulse/templates/deployment.yaml
+    set: &nulls_sources
+      global.env:
+        DD_ENV: null
+        DD_SITE: null
+      global.extraEnv:
+        DD_ENV: managed-install-qa
+        DD_SITE: null
+    asserts: &nulls_deployment_assertions
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: "managed-install-qa"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_SITE
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+          count: 1
+          any: true
+  - it: honors container telemetry overrides without duplicates for agent-pulse
+    template: charts/agent-pulse/templates/deployment.yaml
+    set:
+      global.env.DD_TRACE_ENABLED: true
+      global.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: global-telemetry
+            key: endpoint
+      agent-pulse.containers.agent-pulse.env.DD_TRACE_ENABLED: false
+      agent-pulse.containers.agent-pulse.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: container-telemetry
+            key: endpoint
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "false"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: container-telemetry
+                key: endpoint
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: global-telemetry
+                key: endpoint
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
+  - it: preserves false zero and empty shared values for agent-pulse-tag-scoring-worker
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set: *falsy_sources
+    asserts: *falsy_deployment_assertions
+  - it: selects whole references and literals without merging sources for agent-pulse-tag-scoring-worker
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set: *references_sources
+    asserts: *references_deployment_assertions
+  - it: falls back for null globals and omits null-only values for agent-pulse-tag-scoring-worker
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set: *nulls_sources
+    asserts: *nulls_deployment_assertions
+  - it: honors container telemetry overrides without duplicates for agent-pulse-tag-scoring-worker
+    template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
+    set:
+      global.env.DD_TRACE_ENABLED: true
+      global.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: global-telemetry
+            key: endpoint
+      agent-pulse-tag-scoring-worker.containers.agent-pulse-tag-scoring-worker.env.DD_TRACE_ENABLED: false
+      agent-pulse-tag-scoring-worker.containers.agent-pulse-tag-scoring-worker.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: container-telemetry
+            key: endpoint
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "false"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: container-telemetry
+                key: endpoint
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: global-telemetry
+                key: endpoint
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
+  - it: preserves false zero and empty shared values for weave-insights-worker
+    template: charts/weave-insights-worker/templates/deployment.yaml
+    set: *falsy_sources
+    asserts: *falsy_deployment_assertions
+  - it: selects whole references and literals without merging sources for weave-insights-worker
+    template: charts/weave-insights-worker/templates/deployment.yaml
+    set: *references_sources
+    asserts: *references_deployment_assertions
+  - it: falls back for null globals and omits null-only values for weave-insights-worker
+    template: charts/weave-insights-worker/templates/deployment.yaml
+    set: *nulls_sources
+    asserts: *nulls_deployment_assertions
+  - it: honors container telemetry overrides without duplicates for weave-insights-worker
+    template: charts/weave-insights-worker/templates/deployment.yaml
+    set:
+      global.env.DD_TRACE_ENABLED: true
+      global.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: global-telemetry
+            key: endpoint
+      weave-insights-worker.containers.weave-insights-worker.env.DD_TRACE_ENABLED: false
+      weave-insights-worker.containers.weave-insights-worker.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: container-telemetry
+            key: endpoint
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "false"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: container-telemetry
+                key: endpoint
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: global-telemetry
+                key: endpoint
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
   - it: inherits only shared telemetry for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     set: &sharedTelemetry
@@ -272,6 +579,37 @@ tests:
           content:
             name: OTEL_RESOURCE_ATTRIBUTES
             value: ""
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: "managed-install-qa"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: telemetry-endpoint
+                key: endpoint
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          count: 1
+          any: true
   - it: preserves explicit telemetry overrides for agent-pulse-tag-scoring-worker
     template: charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
     set:
@@ -295,6 +633,37 @@ tests:
           content:
             name: OTEL_RESOURCE_ATTRIBUTES
             value: ""
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: "managed-install-qa"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: telemetry-endpoint
+                key: endpoint
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          count: 1
+          any: true
   - it: preserves explicit telemetry overrides for weave-insights-worker
     template: charts/weave-insights-worker/templates/deployment.yaml
     set:
@@ -318,6 +687,37 @@ tests:
           content:
             name: OTEL_RESOURCE_ATTRIBUTES
             value: ""
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: "managed-install-qa"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: telemetry-endpoint
+                key: endpoint
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          count: 1
+          any: true
   - it: leaves unconfigured telemetry absent for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     asserts: &absentDeployment
