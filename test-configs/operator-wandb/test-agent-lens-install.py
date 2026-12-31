@@ -27,9 +27,10 @@ def render(*settings: str, values_file: Path | None = None, exclude_cluster: boo
     return subprocess.run(command, text=True, capture_output=True)
 
 
-# Keep the documented opt-outs authoritative, without render() disabling workloads.
+# Keep all four documented opt-outs authoritative, without helper overrides.
 readme = (CHART / "README.md").read_text()
-external_trace_section = readme.split("For an external Trace service,", 1)[1]
+_, marker, external_trace_section = readme.partition("For an external Trace service,")
+assert marker, "README must document the external Trace service example"
 external_trace_example = re.search(r"```yaml\n(.*?)```", external_trace_section, re.DOTALL)
 assert external_trace_example is not None
 with tempfile.TemporaryDirectory() as directory:
@@ -44,14 +45,19 @@ with tempfile.TemporaryDirectory() as directory:
     )
 assert result.returncode == 0, result.stderr
 assert SOURCES[0] + "templates/deployment.yaml" in result.stdout
-assert SOURCES[1] not in result.stdout
-assert "# Source: operator-wandb/charts/weave-insights-worker/" not in result.stdout
-assert "# Source: operator-wandb/charts/weave-insights-cluster/" not in result.stdout
+for service in (
+    "agent-pulse-tag-scoring-worker",
+    "weave-insights-worker",
+    "weave-insights-cluster",
+    "weave-insights-cluster-worker",
+    "weave-trace",
+):
+    assert f"# Source: operator-wandb/charts/{service}/" not in result.stdout, service
 assert re.search(
     r"name: WEAVE_CLIENT_BASE_URL\s+value: https://trace.customer.example/traces",
     result.stdout,
 )
-print("README external Trace example renders Pulse without workers or clustering CronJob")
+print("README external Trace example renders Pulse without bundled Trace or any of the four workers")
 
 
 for settings in (

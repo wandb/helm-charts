@@ -753,6 +753,26 @@ Extraction calls chat inference and a separately deployed embedding server.
 Clustering uses the stored vectors and chat inference for cluster names. Pulse
 provides the API/UI over Trace and Lens data; none of these workers ingests traces.
 
+For an external Trace service, leave `weave-trace.install` disabled and opt out of
+the four services that require Trace in the same Helm release:
+
+```yaml
+agent-pulse:
+  routing:
+    traceBaseUrl: https://trace.customer.example/traces
+agent-pulse-tag-scoring-worker:
+  install: false
+weave-insights-worker:
+  install: false
+weave-insights-cluster:
+  install: false
+weave-insights-cluster-worker:
+  install: false
+```
+
+When upgrading an installation that already sets `agent-lens.install: true`, configure
+extraction and clustering as described below, or opt out of them, before upgrading.
+
 ### Shared configuration
 
 Use explicit compatible image tags/digests and prepare the application schemas
