@@ -3,11 +3,13 @@
 
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
+runpy.run_path(str(Path(__file__).with_name("test-agent-lens-telemetry.py")), run_name="__main__")
 CHART = ROOT / "charts/operator-wandb"
 SOURCES = [f"# Source: operator-wandb/charts/{service}/" for service in ("agent-pulse", "agent-pulse-tag-scoring-worker")]
 
