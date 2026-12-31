@@ -773,8 +773,9 @@ self-managed behavior.
 ## Agent Pulse on Dedicated
 
 `agent-lens.install` defaults to `false`. Set it to `true` to enable the Lens
-workloads available in this chart release (Pulse, the Go tag scoring worker and
-Insights extraction worker). Per-service install settings are optional opt-outs:
+workloads available in this chart release (Pulse, the Go tag scoring worker,
+Insights extraction worker and clustering CronJob). Per-service install settings
+are optional opt-outs:
 `agent-pulse.install: false` excludes Pulse.
 Omit the per-service setting to follow the master switch; `install: true` is not
 supported for individual Lens services, so it cannot bypass the master switch.
@@ -879,7 +880,8 @@ Pulse requires either the bundled Trace workload and its Service to be enabled,
 or an explicit `agent-pulse.routing.traceBaseUrl` pointing to an existing Trace
 service. Supplying ClickHouse credentials alone does not provide a Trace API.
 For an external Trace service, leave `weave-trace.install` disabled and opt out of
-both workers, which require Trace in the same Helm release:
+both workers and the clustering CronJob, which require Trace in the same Helm
+release:
 
 ```yaml
 agent-pulse:
@@ -888,6 +890,8 @@ agent-pulse:
 agent-pulse-tag-scoring-worker:
   install: false
 weave-insights-worker:
+  install: false
+weave-insights-cluster:
   install: false
 ```
 
@@ -980,7 +984,8 @@ probe. It uses the shared CA mounts, non-root runtime and Secret reloader.
 
 When upgrading an existing Lens installation with `agent-lens.install: true`,
 configure Insights as described below or set `weave-insights-worker.install: false`
-before upgrading. For Pulse with external Trace, disable both workers as shown above.
+before upgrading. For Pulse with external Trace, disable both workers and the
+clustering CronJob as shown above.
 
 `weave-insights-worker` follows `agent-lens.install`; set its `install: false` to
 opt out. It runs `python -m src.workers.insights_worker` in the approved
@@ -1010,3 +1015,26 @@ omit `KAFKA_CLIENT_USER` and `KAFKA_CLIENT_PASSWORD`. For authenticated Kafka, s
 the username explicitly or reference the bundled Kafka ConfigMap, and reference
 the password Secret under `weave-insights-worker.env`. Configure matching
 credentials on Trace. Python treats even an empty username as a request to use SASL.
+
+## Insights clustering CronJob
+
+When upgrading an existing Lens installation, configure the CronJob or set
+`weave-insights-cluster.install: false`. Pulse with external Trace requires this
+opt-out even when the CronJob is suspended.
+
+`weave-insights-cluster` follows `agent-lens.install`; set its `install: false`
+to opt out. Supply an explicit Trace release image tag/digest. It reuses Trace's
+ClickHouse connection, ServiceAccount and Kafka broker address. It also uses Redis.
+
+For authenticated Kafka, set `KAFKA_CLIENT_USER` and `KAFKA_CLIENT_PASSWORD`
+under `weave-insights-cluster.env`, matching Trace and the consuming worker.
+Set the username directly or reference a ConfigMap with a nonempty username;
+reference the password in an existing Secret. For unauthenticated Bufstream,
+omit both variables because even an empty username enables SASL.
+
+The sweep runs at 07:00 and 19:00 in `America/Los_Angeles` and is suspended by
+default. Once the clustering worker and Insights schemas are ready, set
+`weave-insights-cluster.cronJobs.weave-insights-cluster.suspend: false`.
+It queues clustering runs without calling inference or embeddings. Configure
+schedule, timezone and job limits under the same
+`cronJobs.weave-insights-cluster` key.

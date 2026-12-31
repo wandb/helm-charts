@@ -3,6 +3,7 @@ templates:
   - charts/agent-pulse/templates/deployment.yaml
   - charts/agent-pulse-tag-scoring-worker/templates/deployment.yaml
   - charts/weave-insights-worker/templates/deployment.yaml
+  - charts/weave-insights-cluster/templates/cronjob.yaml
 release:
   name: customer-a
   namespace: customer-a
@@ -21,6 +22,8 @@ set:
   agent-pulse-tag-scoring-worker.envFrom.allowed-local-config: configMapRef
   weave-insights-worker.image.tag: test-release
   weave-insights-worker.envFrom.allowed-local-config: configMapRef
+  weave-insights-cluster.image.tag: test-release
+  weave-insights-cluster.envFrom.allowed-local-config: configMapRef
 tests:
   - it: preserves false zero and empty shared values for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
@@ -329,6 +332,150 @@ tests:
             name: OTEL_EXPORTER_OTLP_ENDPOINT
           count: 1
           any: true
+  - it: preserves false zero and empty shared values for weave-insights-cluster
+    template: charts/weave-insights-cluster/templates/cronjob.yaml
+    set: *falsy_sources
+    asserts: &falsy_cron_assertions
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "false"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_TRACES_SAMPLER_ARG
+            value: "0"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_SITE
+            value: ""
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+          count: 1
+          any: true
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_TRACES_SAMPLER_ARG
+          count: 1
+          any: true
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_SITE
+          count: 1
+          any: true
+  - it: selects whole references and literals without merging sources for weave-insights-cluster
+    template: charts/weave-insights-cluster/templates/cronjob.yaml
+    set: *references_sources
+    asserts: &references_cron_assertions
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_AGENT_HOST
+            valueFrom:
+              secretKeyRef:
+                name: selected-telemetry
+                key: host
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: "http://selected-collector:4317"
+      - notExists:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name == "DD_AGENT_HOST")].valueFrom.fieldRef
+      - notExists:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name == "OTEL_EXPORTER_OTLP_ENDPOINT")].valueFrom
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_AGENT_HOST
+          count: 1
+          any: true
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
+  - it: falls back for null globals and omits null-only values for weave-insights-cluster
+    template: charts/weave-insights-cluster/templates/cronjob.yaml
+    set: *nulls_sources
+    asserts: &nulls_cron_assertions
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: "managed-install-qa"
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_SITE
+          any: true
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+          count: 1
+          any: true
+  - it: honors container telemetry overrides without duplicates for weave-insights-cluster
+    template: charts/weave-insights-cluster/templates/cronjob.yaml
+    set:
+      global.env.DD_TRACE_ENABLED: true
+      global.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: global-telemetry
+            key: endpoint
+      weave-insights-cluster.cronJobs.weave-insights-cluster.containers.sweep.env.DD_TRACE_ENABLED: false
+      weave-insights-cluster.cronJobs.weave-insights-cluster.containers.sweep.env.OTEL_EXPORTER_OTLP_ENDPOINT:
+        valueFrom:
+          secretKeyRef:
+            name: container-telemetry
+            key: endpoint
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "false"
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "true"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: container-telemetry
+                key: endpoint
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: global-telemetry
+                key: endpoint
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+          count: 1
+          any: true
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
   - it: inherits only shared telemetry for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     set: &sharedTelemetry
@@ -556,6 +703,183 @@ tests:
     template: charts/weave-insights-worker/templates/deployment.yaml
     set: *sharedTelemetry
     asserts: *inheritDeployment
+  - it: inherits only shared telemetry for weave-insights-cluster
+    template: charts/weave-insights-cluster/templates/cronjob.yaml
+    set: *sharedTelemetry
+    asserts: &inheritCron
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: managed-install-qa
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+            value: customer-ns=customer-a
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: telemetry-endpoint
+                key: endpoint
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OPENAI_API_KEY
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: GORILLA_ADMIN_API_KEY
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: FUTURE_CREDENTIAL
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_SERVICE
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].envFrom
+          content:
+            secretRef:
+              name: unrelated-global-credentials
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_AGENT_HOST
+            value: "datadog.datadog"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_DOGSTATSD_URL
+            value: "udp://datadog.datadog:8125"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_LOGS_ENABLED
+            value: "true"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_LOGS_INJECTION
+            value: "true"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_PROFILING_ENABLED
+            value: "false"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_SITE
+            value: "us5.datadoghq.com"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_AGENT_HOSTNAME
+            value: "datadog.datadog"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "true"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_PROPAGATION_STYLE_EXTRACT
+            value: "tracecontext,b3multi,b3,datadog"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_PROPAGATION_STYLE_INJECT
+            value: "b3"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_PROTOCOL
+            value: "grpc"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_METRIC_EXPORT_INTERVAL
+            value: "10000"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_PROPAGATORS
+            value: "b3multi,tracecontext"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_TRACES_SAMPLER
+            value: "parentbased_traceidratio"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_TRACES_SAMPLER_ARG
+            value: "1"
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_API_KEY
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_APP_KEY
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_APPLICATION_KEY
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_HEADERS
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_VERSION
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_SERVICE_NAME
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_POD_UID
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_POD_NAME
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_POD_NAMESPACE
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_POD_IP
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_NODE_NAME
+          any: true
   - it: preserves explicit telemetry overrides for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     set:
@@ -718,6 +1042,60 @@ tests:
             name: OTEL_RESOURCE_ATTRIBUTES
           count: 1
           any: true
+  - it: preserves explicit telemetry overrides for weave-insights-cluster
+    template: charts/weave-insights-cluster/templates/cronjob.yaml
+    set:
+      <<: *sharedTelemetry
+      weave-insights-cluster.env.DD_ENV: service-environment
+      weave-insights-cluster.extraEnv.OTEL_EXPORTER_OTLP_ENDPOINT: http://service-collector:4317
+      weave-insights-cluster.env.OTEL_RESOURCE_ATTRIBUTES: ""
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: service-environment
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: http://service-collector:4317
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+            value: ""
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: "managed-install-qa"
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: telemetry-endpoint
+                key: endpoint
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+          count: 1
+          any: true
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          count: 1
+          any: true
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          count: 1
+          any: true
   - it: leaves unconfigured telemetry absent for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     asserts: &absentDeployment
@@ -742,6 +1120,24 @@ tests:
   - it: leaves unconfigured telemetry absent for weave-insights-worker
     template: charts/weave-insights-worker/templates/deployment.yaml
     asserts: *absentDeployment
+  - it: leaves unconfigured telemetry absent for weave-insights-cluster
+    template: charts/weave-insights-cluster/templates/cronjob.yaml
+    asserts: &absentCron
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          any: true
   - it: inherits partial telemetry without inventing defaults for agent-pulse
     template: charts/agent-pulse/templates/deployment.yaml
     set:
@@ -799,6 +1195,26 @@ tests:
           any: true
       - notContains:
           path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          any: true
+  - it: inherits partial telemetry without inventing defaults for weave-insights-cluster
+    template: charts/weave-insights-cluster/templates/cronjob.yaml
+    set:
+      global.extraEnv.DD_ENV: managed-install-qa
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: managed-install-qa
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
           content:
             name: OTEL_RESOURCE_ATTRIBUTES
           any: true
@@ -868,6 +1284,29 @@ tests:
             value: weave-insights-worker
       - contains:
           path: spec.template.spec.containers[0].env
+          content:
+            name: DD_VERSION
+            value: local-image-version
+  - it: keeps service identity local for weave-insights-cluster
+    template: charts/weave-insights-cluster/templates/cronjob.yaml
+    set:
+      <<: *sharedTelemetry
+      weave-insights-cluster.env.DD_SERVICE: weave-insights-cluster
+      weave-insights-cluster.env.OTEL_SERVICE_NAME: weave-insights-cluster
+      weave-insights-cluster.env.DD_VERSION: local-image-version
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DD_SERVICE
+            value: weave-insights-cluster
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: OTEL_SERVICE_NAME
+            value: weave-insights-cluster
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
           content:
             name: DD_VERSION
             value: local-image-version
